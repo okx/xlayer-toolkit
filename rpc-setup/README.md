@@ -72,4 +72,24 @@ docker compose logs -f
 | op-geth P2P       | 30303 | TCP/UDP   | P2P network         |
 | op-node P2P       | 9223  | TCP/UDP   | P2P network         |
 
+## 📈 Monitoring (Optional)
+
+Deploy with built-in Prometheus + Grafana monitoring:
+
+```bash
+./one-click-setup.sh --with-monitoring
+```
+
+After setup:
+- Grafana: http://localhost:3000 (admin/admin)
+- Prometheus: http://localhost:9090
+
+Pre-built dashboards:
+- **Sync & Head Lag** — unsafe/safe/finalized head numbers, sync distance
+- **P2P Peers** — peer count, inbound/outbound breakdown
+
+Custom ports can be configured by setting `PROMETHEUS_PORT` and `GRAFANA_PORT` environment variables before running setup.
+
+The monitoring stack uses Docker Compose profiles and only starts when the `--with-monitoring` flag is passed. Without the flag, no monitoring containers, ports, or files are created.
+
 **Thank you for building with X Layer!** 💪

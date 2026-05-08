@@ -78,6 +78,7 @@ NODE_P2P_PORT=""
 ENGINE_API_PORT=""
 FLASHBLOCKS_ENABLED=""
 FLASHBLOCKS_URL=""
+MONITORING_ENABLED=false
 
 # Colors
 C_RESET="\033[0m"
@@ -268,11 +269,13 @@ show_usage() {
     echo ""
     echo "Options:"
     echo "  --help                   Show this help message"
+    echo "  --with-monitoring        Enable Prometheus + Grafana monitoring stack"
     echo ""
     echo "Note: Network type (mainnet/testnet) will be prompted during setup"
     echo ""
     echo "Examples:"
-    echo "  $0                  # Launch setup (network type will be prompted)"
+    echo "  $0                       # Launch setup (network type will be prompted)"
+    echo "  $0 --with-monitoring     # Launch setup with monitoring enabled"
 }
 
 # Parse command line arguments
@@ -282,6 +285,9 @@ parse_arguments() {
             --help)
                 show_usage
                 exit 0
+                ;;
+            --with-monitoring)
+                MONITORING_ENABLED=true
                 ;;
             *)
                 print_error "Unknown argument: $arg"
@@ -1119,7 +1125,84 @@ L2_FOLLOW_SOURCE=${L2_FOLLOW_SOURCE:-}
 # Op-node skip L1 check for follow source
 L2_FOLLOW_SOURCE_SKIP_L1_CHECK=${L2_FOLLOW_SOURCE_SKIP_L1_CHECK:-false}
 EOF
-    
+
+    if [ "$MONITORING_ENABLED" = "true" ]; then
+        cat >> .env << EOF
+
+# Monitoring Configuration
+MONITORING_ENABLED=true
+METRICS_ENABLED=true
+PROMETHEUS_PORT=${PROMETHEUS_PORT:-9090}
+GRAFANA_PORT=${GRAFANA_PORT:-3000}
+EOF
+    fi
+}
+
+generate_monitoring_config() {
+    if [ "$MONITORING_ENABLED" != "true" ]; then
+        return 0
+    fi
+
+    local monitoring_dir="${TARGET_DIR}/monitoring"
+    local grafana_prov_dir="${monitoring_dir}/grafana/provisioning"
+    mkdir -p "$monitoring_dir" "${grafana_prov_dir}/datasources" "${grafana_prov_dir}/dashboards"
+    mkdir -p "${TARGET_DIR}/data/prometheus" "${TARGET_DIR}/data/grafana"
+
+    local el_job_name el_target el_metrics_path
+    if [ "$RPC_TYPE" = "reth" ]; then
+        el_job_name="op-reth"
+        el_target="op-reth:9001"
+        el_metrics_path="/metrics"
+    else
+        el_job_name="op-geth"
+        el_target="op-geth:6060"
+        el_metrics_path="/debug/metrics/prometheus"
+    fi
+
+    local tpl_file
+    if [ "$IN_REPO" = true ] && [ -f "$REPO_RPC_SETUP_DIR/presets/monitoring/prometheus.yml.tpl" ]; then
+        tpl_file="$REPO_RPC_SETUP_DIR/presets/monitoring/prometheus.yml.tpl"
+    else
+        tpl_file="$WORK_DIR/prometheus.yml.tpl"
+        if [ ! -f "$tpl_file" ]; then
+            local tpl_url="${REPO_URL}/presets/monitoring/prometheus.yml.tpl"
+            wget -q "$tpl_url" -O "$tpl_file" 2>/dev/null || true
+        fi
+    fi
+
+    if [ -f "$tpl_file" ]; then
+        sed -e "s|{{EL_JOB_NAME}}|${el_job_name}|g" \
+            -e "s|{{EL_TARGET}}|${el_target}|g" \
+            -e "s|{{EL_METRICS_PATH}}|${el_metrics_path}|g" \
+            "$tpl_file" > "$monitoring_dir/prometheus.yml"
+    fi
+
+    # Copy shared datasource and dashboard provider
+    if [ "$IN_REPO" = true ]; then
+        local shared_dir="$REPO_ROOT/monitoring/shared/grafana/provisioning"
+        if [ -f "$shared_dir/datasources/datasource.yml" ]; then
+            cp "$shared_dir/datasources/datasource.yml" "${grafana_prov_dir}/datasources/"
+        fi
+        if [ -f "$shared_dir/dashboards/dashboard.yml" ]; then
+            cp "$shared_dir/dashboards/dashboard.yml" "${grafana_prov_dir}/dashboards/"
+        fi
+        # Copy rpc-setup specific dashboards
+        local dash_src="$REPO_RPC_SETUP_DIR/presets/monitoring/grafana/provisioning/dashboards"
+        if [ -d "$dash_src" ]; then
+            cp "$dash_src"/*.json "${grafana_prov_dir}/dashboards/" 2>/dev/null || true
+        fi
+    else
+        # Standalone mode: download shared assets
+        local shared_url="https://raw.githubusercontent.com/okx/xlayer-toolkit/${BRANCH}/monitoring/shared/grafana/provisioning"
+        wget -q "${shared_url}/datasources/datasource.yml" -O "${grafana_prov_dir}/datasources/datasource.yml" 2>/dev/null || true
+        wget -q "${shared_url}/dashboards/dashboard.yml" -O "${grafana_prov_dir}/dashboards/dashboard.yml" 2>/dev/null || true
+        # Download dashboards
+        local dash_url="https://raw.githubusercontent.com/okx/xlayer-toolkit/${BRANCH}/rpc-setup/presets/monitoring/grafana/provisioning/dashboards"
+        wget -q "${dash_url}/sync-and-head-lag.json" -O "${grafana_prov_dir}/dashboards/sync-and-head-lag.json" 2>/dev/null || true
+        wget -q "${dash_url}/p2p-peers.json" -O "${grafana_prov_dir}/dashboards/p2p-peers.json" 2>/dev/null || true
+    fi
+
+    print_step_ok "Monitoring configuration generated"
 }
 
 download_genesis() {
@@ -1561,6 +1644,9 @@ main() {
 
     parse_arguments "$@"
     print_info "RPC Client: $RPC_TYPE"
+    if [ "$MONITORING_ENABLED" = "true" ]; then
+        print_info "Monitoring: enabled (Prometheus + Grafana)"
+    fi
     
     # Load configuration from network-presets.env
     load_configuration
@@ -1626,6 +1712,7 @@ main() {
             generate_config_files
             initialize_node
         fi
+        generate_monitoring_config
         start_services
     else
         print_step "Updating configuration..."
@@ -1634,6 +1721,7 @@ main() {
         fi
         load_network_config "$NETWORK_TYPE"
         generate_env_file
+        generate_monitoring_config
         print_step_ok "Configuration updated"
         start_services
     fi
@@ -1650,6 +1738,14 @@ main() {
     echo -e "${C_GREEN}  +${sline}+${C_RESET}"
     echo -e "${C_GREEN}  |${C_BOLD}$(printf '%*s' "$spad_left" '')${summary_text}$(printf '%*s' "$spad_right" '')${C_RESET}${C_GREEN}|${C_RESET}"
     echo -e "${C_GREEN}  +${sline}+${C_RESET}"
+
+    if [ "$MONITORING_ENABLED" = "true" ]; then
+        echo ""
+        echo -e "${C_GREEN}    Grafana:    http://localhost:${GRAFANA_PORT:-3000} (admin/admin)${C_RESET}"
+        echo -e "${C_GREEN}    Prometheus: http://localhost:${PROMETHEUS_PORT:-9090}${C_RESET}"
+        echo -e "${C_YELLOW}    Warning: Change Grafana admin password in production!${C_RESET}"
+    fi
+
     print_common_commands "$WORK_DIR"
 }
 

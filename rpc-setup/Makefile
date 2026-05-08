@@ -26,10 +26,15 @@ run:
 	@printf "\033[0;36m  [*] Starting X Layer RPC node...\033[0m\n"
 	@RPC_TYPE=$$(grep '^RPC_TYPE=' .env | cut -d'=' -f2); \
 	NETWORK_TYPE=$$(grep '^NETWORK_TYPE=' .env | cut -d'=' -f2); \
+	MONITORING=$$(grep '^MONITORING_ENABLED=' .env 2>/dev/null | cut -d'=' -f2); \
 	PROJECT_NAME="xlayer-$$NETWORK_TYPE-$$RPC_TYPE"; \
+	PROFILE_FLAG=""; \
+	if [ "$$MONITORING" = "true" ]; then \
+		PROFILE_FLAG="--profile monitoring"; \
+	fi; \
 	if [ "$$RPC_TYPE" = "reth" ]; then \
 		printf "\033[0;36m  [*] Starting op-reth...\033[0m\n"; \
-		$(SUDO) docker compose -p $$PROJECT_NAME up -d op-reth; \
+		$(SUDO) docker compose -p $$PROJECT_NAME $$PROFILE_FLAG up -d op-reth; \
 		printf "\033[0;36m  [*] Waiting for op-reth to be ready...\033[0m"; \
 		while [ "$$($(SUDO) docker compose -p $$PROJECT_NAME ps op-reth --format json 2>/dev/null | grep -o '"Health":"[^"]*"' | cut -d':' -f2 | tr -d '"')" != "healthy" ]; do \
 			sleep 5; \
@@ -37,10 +42,10 @@ run:
 		done; \
 		echo ""; \
 		printf "\033[0;36m  [*] Starting op-node...\033[0m\n"; \
-		$(SUDO) docker compose -p $$PROJECT_NAME up -d op-node; \
+		$(SUDO) docker compose -p $$PROJECT_NAME $$PROFILE_FLAG up -d op-node; \
 	else \
 		printf "\033[0;36m  [*] Starting op-geth...\033[0m\n"; \
-		$(SUDO) docker compose -p $$PROJECT_NAME up -d op-geth; \
+		$(SUDO) docker compose -p $$PROJECT_NAME $$PROFILE_FLAG up -d op-geth; \
 		printf "\033[0;36m  [*] Waiting for op-geth to be ready...\033[0m"; \
 		while [ "$$($(SUDO) docker compose -p $$PROJECT_NAME ps op-geth --format json 2>/dev/null | grep -o '"Health":"[^"]*"' | cut -d':' -f2 | tr -d '"')" != "healthy" ]; do \
 			sleep 10; \
@@ -48,7 +53,11 @@ run:
 		done; \
 		echo ""; \
 		printf "\033[0;36m  [*] Starting op-node...\033[0m\n"; \
-		$(SUDO) docker compose -p $$PROJECT_NAME up -d op-node; \
+		$(SUDO) docker compose -p $$PROJECT_NAME $$PROFILE_FLAG up -d op-node; \
+	fi; \
+	if [ "$$MONITORING" = "true" ]; then \
+		printf "\033[0;36m  [*] Starting monitoring services...\033[0m\n"; \
+		$(SUDO) docker compose -p $$PROJECT_NAME --profile monitoring up -d; \
 	fi
 	@printf "\033[0;32m  [+] Services started\033[0m\n"
 	@echo ""
@@ -58,6 +67,11 @@ run:
 		HTTP_PORT=$$(grep '^HTTP_RPC_PORT=' .env | cut -d'=' -f2); \
 		WS_PORT=$$(grep '^WEBSOCKET_PORT=' .env | cut -d'=' -f2); \
 		NODE_PORT=$$(grep '^NODE_RPC_PORT=' .env | cut -d'=' -f2); \
+		MONITORING=$$(grep '^MONITORING_ENABLED=' .env 2>/dev/null | cut -d'=' -f2); \
+		GRAFANA_PORT=$$(grep '^GRAFANA_PORT=' .env 2>/dev/null | cut -d'=' -f2); \
+		GRAFANA_PORT=$${GRAFANA_PORT:-3000}; \
+		PROM_PORT=$$(grep '^PROMETHEUS_PORT=' .env 2>/dev/null | cut -d'=' -f2); \
+		PROM_PORT=$${PROM_PORT:-9090}; \
 		printf "\033[0;36m  +--------------------------------------------------+\033[0m\n"; \
 		printf "\033[0;36m  |                 \033[1mConnection Info\033[0m\033[0;36m                  |\033[0m\n"; \
 		printf "\033[0;36m  +--------------------------------------------------+\033[0m\n"; \
@@ -66,6 +80,10 @@ run:
 		printf "\033[0;32m    HTTP:     http://localhost:$$HTTP_PORT\033[0m\n"; \
 		printf "\033[0;32m    WS:       ws://localhost:$$WS_PORT\033[0m\n"; \
 		printf "\033[0;32m    Op-Node:  http://localhost:$$NODE_PORT\033[0m\n"; \
+		if [ "$$MONITORING" = "true" ]; then \
+			printf "\033[0;32m    Grafana:  http://localhost:$$GRAFANA_PORT\033[0m\n"; \
+			printf "\033[0;32m    Prometheus: http://localhost:$$PROM_PORT\033[0m\n"; \
+		fi; \
 	fi
 
 # Stop services
@@ -83,7 +101,12 @@ stop:
 			exit 1; \
 		fi; \
 		PROJECT_NAME="xlayer-$$NETWORK_TYPE-$$RPC_TYPE"; \
-		$(SUDO) docker compose -p $$PROJECT_NAME down; \
+		MONITORING=$$(grep '^MONITORING_ENABLED=' .env 2>/dev/null | cut -d'=' -f2); \
+		PROFILE_FLAG=""; \
+		if [ "$$MONITORING" = "true" ]; then \
+			PROFILE_FLAG="--profile monitoring"; \
+		fi; \
+		$(SUDO) docker compose -p $$PROJECT_NAME $$PROFILE_FLAG down; \
 		printf "\033[0;32m  [+] Services stopped for $(TARGET) (data preserved)\033[0m\n"; \
 	else \
 		if [ ! -f .env ]; then \
@@ -92,9 +115,14 @@ stop:
 		fi; \
 		RPC_TYPE=$$(grep '^RPC_TYPE=' .env | cut -d'=' -f2); \
 		NETWORK_TYPE=$$(grep '^NETWORK_TYPE=' .env | cut -d'=' -f2); \
+		MONITORING=$$(grep '^MONITORING_ENABLED=' .env 2>/dev/null | cut -d'=' -f2); \
 		PROJECT_NAME="xlayer-$$NETWORK_TYPE-$$RPC_TYPE"; \
+		PROFILE_FLAG=""; \
+		if [ "$$MONITORING" = "true" ]; then \
+			PROFILE_FLAG="--profile monitoring"; \
+		fi; \
 		printf "\033[0;36m  [*] Stopping X Layer RPC node ($$PROJECT_NAME)...\033[0m\n"; \
-		$(SUDO) docker compose -p $$PROJECT_NAME down; \
+		$(SUDO) docker compose -p $$PROJECT_NAME $$PROFILE_FLAG down; \
 		printf "\033[0;32m  [+] Services stopped (data preserved)\033[0m\n"; \
 	fi
 
@@ -103,9 +131,14 @@ status:
 	@if [ -f .env ]; then \
 		RPC_TYPE=$$(grep '^RPC_TYPE=' .env | cut -d'=' -f2); \
 		NETWORK_TYPE=$$(grep '^NETWORK_TYPE=' .env | cut -d'=' -f2); \
+		MONITORING=$$(grep '^MONITORING_ENABLED=' .env 2>/dev/null | cut -d'=' -f2); \
 		PROJECT_NAME="xlayer-$$NETWORK_TYPE-$$RPC_TYPE"; \
+		PROFILE_FLAG=""; \
+		if [ "$$MONITORING" = "true" ]; then \
+			PROFILE_FLAG="--profile monitoring"; \
+		fi; \
 		printf "\033[0;36m  [*] Service Status ($$PROJECT_NAME):\033[0m\n"; \
-		$(SUDO) docker compose -p $$PROJECT_NAME ps; \
+		$(SUDO) docker compose -p $$PROJECT_NAME $$PROFILE_FLAG ps; \
 	else \
 		printf "\033[0;36m  [*] Service Status:\033[0m\n"; \
 		$(SUDO) docker compose ps; \
@@ -117,6 +150,11 @@ status:
 		HTTP_PORT=$$(grep '^HTTP_RPC_PORT=' .env | cut -d'=' -f2); \
 		WS_PORT=$$(grep '^WEBSOCKET_PORT=' .env | cut -d'=' -f2); \
 		NODE_PORT=$$(grep '^NODE_RPC_PORT=' .env | cut -d'=' -f2); \
+		MONITORING=$$(grep '^MONITORING_ENABLED=' .env 2>/dev/null | cut -d'=' -f2); \
+		GRAFANA_PORT=$$(grep '^GRAFANA_PORT=' .env 2>/dev/null | cut -d'=' -f2); \
+		GRAFANA_PORT=$${GRAFANA_PORT:-3000}; \
+		PROM_PORT=$$(grep '^PROMETHEUS_PORT=' .env 2>/dev/null | cut -d'=' -f2); \
+		PROM_PORT=$${PROM_PORT:-9090}; \
 		printf "\033[0;36m  +--------------------------------------------------+\033[0m\n"; \
 		printf "\033[0;36m  |                 \033[1mConnection Info\033[0m\033[0;36m                  |\033[0m\n"; \
 		printf "\033[0;36m  +--------------------------------------------------+\033[0m\n"; \
@@ -125,4 +163,8 @@ status:
 		printf "\033[0;32m    HTTP:     http://localhost:$$HTTP_PORT\033[0m\n"; \
 		printf "\033[0;32m    WS:       ws://localhost:$$WS_PORT\033[0m\n"; \
 		printf "\033[0;32m    Op-Node:  http://localhost:$$NODE_PORT\033[0m\n"; \
+		if [ "$$MONITORING" = "true" ]; then \
+			printf "\033[0;32m    Grafana:  http://localhost:$$GRAFANA_PORT\033[0m\n"; \
+			printf "\033[0;32m    Prometheus: http://localhost:$$PROM_PORT\033[0m\n"; \
+		fi; \
 	fi

@@ -18,6 +18,8 @@ services:
       - ./${TARGET_DIR}/config/rollup-${NETWORK_TYPE}.json:/rollup.json
       - ./${TARGET_DIR}/config/jwt.txt:/jwt.txt
       - ./${TARGET_DIR}/logs:/logs
+    environment:
+      - METRICS_ENABLED=${METRICS_ENABLED:-false}
     command:
       - -c
       - |
@@ -47,15 +49,15 @@ services:
           $$([ "${L1_BEACON_IGNORE}" = "true" ] && echo "--l1.beacon.ignore") \
           $$([ -n "${L2_FOLLOW_SOURCE}" ] && echo "--l2.follow.source=${L2_FOLLOW_SOURCE}") \
           $$([ "${L2_FOLLOW_SOURCE_SKIP_L1_CHECK}" = "true" ] && echo "--l2.follow.source.skip-l1-check") \
+          $$([ "$${METRICS_ENABLED}" = "true" ] && echo "--metrics.enabled --metrics.addr=0.0.0.0 --metrics.port=7300") \
           2>&1 | tee /logs/op-node.log
     stop_grace_period: 60s
     restart: unless-stopped
-    # Note: Service startup order is controlled by Makefile
 
   op-geth:
     image: "${OP_GETH_IMAGE_TAG}"
     container_name: xlayer-${NETWORK_TYPE}-${RPC_TYPE}-op-geth
-    entrypoint: geth
+    entrypoint: sh
     networks:
       - xlayer-network
     ports:
@@ -69,16 +71,22 @@ services:
       - ./${TARGET_DIR}/config/jwt.txt:/jwt.txt
       - ./${TARGET_DIR}/config/op-geth-config-${NETWORK_TYPE}.toml:/config.toml
       - ./${TARGET_DIR}/logs:/logs
+    environment:
+      - METRICS_ENABLED=${METRICS_ENABLED:-false}
     command:
-      - --verbosity=3
-      - --datadir=/data
-      - --config=/config.toml
-      - --db.engine=pebble
-      - --gcmode=archive
-      - --pp-rpc-url=${LEGACY_RPC_URL}
-      - --rollup.enabletxpooladmission
-      - --rollup.sequencerhttp=${SEQUENCER_HTTP_URL}
-      - --log.file=/logs/geth.log
+      - -c
+      - |
+        exec geth \
+          --verbosity=3 \
+          --datadir=/data \
+          --config=/config.toml \
+          --db.engine=pebble \
+          --gcmode=archive \
+          --pp-rpc-url=${LEGACY_RPC_URL} \
+          --rollup.enabletxpooladmission \
+          --rollup.sequencerhttp=${SEQUENCER_HTTP_URL} \
+          --log.file=/logs/geth.log \
+          $$([ "$${METRICS_ENABLED}" = "true" ] && echo "--metrics --metrics.addr=0.0.0.0 --metrics.port=6060")
     stop_grace_period: 300s
     restart: unless-stopped
     healthcheck:
@@ -108,6 +116,7 @@ services:
     environment:
       - FLASHBLOCKS_ENABLED=${FLASHBLOCKS_ENABLED}
       - FLASHBLOCKS_URL=${FLASHBLOCKS_URL}
+      - METRICS_ENABLED=${METRICS_ENABLED:-false}
     command:
       - -c
       - |
@@ -143,6 +152,7 @@ services:
           --log.stdout.filter=info \
           --log.file.directory=/logs/ \
           --log.file.filter=info \
+          $$([ "$${METRICS_ENABLED}" = "true" ] && echo "--metrics 0.0.0.0:9001") \
           $${FLASHBLOCKS_FLAG}
     stop_grace_period: 300s
     restart: unless-stopped
@@ -152,3 +162,76 @@ services:
       timeout: 10s
       retries: 30
       start_period: 30s
+
+  prometheus:
+    image: prom/prometheus:v2.47.0
+    container_name: xlayer-${NETWORK_TYPE}-${RPC_TYPE}-prometheus
+    profiles: [monitoring]
+    networks:
+      - xlayer-network
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./${TARGET_DIR}/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./${TARGET_DIR}/data/prometheus:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+      - '--web.enable-lifecycle'
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  grafana:
+    image: grafana/grafana:10.1.0
+    container_name: xlayer-${NETWORK_TYPE}-${RPC_TYPE}-grafana
+    profiles: [monitoring]
+    networks:
+      - xlayer-network
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./${TARGET_DIR}/data/grafana:/var/lib/grafana
+      - ./${TARGET_DIR}/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  node-exporter:
+    image: prom/node-exporter:v1.7.0
+    container_name: xlayer-${NETWORK_TYPE}-${RPC_TYPE}-node-exporter
+    profiles: [monitoring]
+    networks:
+      - xlayer-network
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.rootfs=/rootfs'
+      - '--path.sysfs=/host/sys'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://localhost:9100/metrics"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
