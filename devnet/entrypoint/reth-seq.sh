@@ -103,4 +103,16 @@ if [ "${XLAYER_INTERCEPT_ENABLED:-false}" = "true" ]; then
     fi
 fi
 
+# Blacklist configuration
+if [ "${XLAYER_BLACKLIST_ENABLED:-false}" = "true" ]; then
+    CMD="$CMD --xlayer.blacklist.enabled"
+    CMD="$CMD --xlayer.blacklist.addresses=${XLAYER_BLACKLIST_ADDRESSES:-0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC}"
+    if [ "${XLAYER_BLACKLIST_POOL_FILTER:-true}" = "false" ]; then
+        CMD="$CMD --xlayer.blacklist.enable-pool-filter=false"
+    fi
+    if [ "${XLAYER_BLACKLIST_EXECUTION_FILTER:-true}" = "false" ]; then
+        CMD="$CMD --xlayer.blacklist.enable-execution-filter=false"
+    fi
+fi
+
 exec $CMD
