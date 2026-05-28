@@ -94,31 +94,31 @@ fi
 
 # Blacklist configuration
 if [ "${XLAYER_BLACKLIST_ENABLED:-false}" = "true" ]; then
-    CMD="$CMD --xlayer.blacklist.enabled"
     BLACKLIST_SOURCE_SET=false
+    BLACKLIST_ARGS=""
     if [ -n "${XLAYER_BLACKLIST_ADDRESSES:-}" ]; then
-        CMD="$CMD --xlayer.blacklist.addresses=${XLAYER_BLACKLIST_ADDRESSES}"
+        BLACKLIST_ARGS="$BLACKLIST_ARGS --xlayer.blacklist.addresses=${XLAYER_BLACKLIST_ADDRESSES}"
         BLACKLIST_SOURCE_SET=true
     fi
-    BLACKLIST_MIRROR_ADDRESS="${XLAYER_BLACKLIST_MIRROR_ADDRESS:-${XLAYER_BLACKLIST_PRECOMPILE_ADDRESS:-}}"
-    if [ -n "$BLACKLIST_MIRROR_ADDRESS" ]; then
-        CMD="$CMD --xlayer.blacklist.precompile-address=$BLACKLIST_MIRROR_ADDRESS"
-        BLACKLIST_SOURCE_SET=true
-    fi
-    if [ "${XLAYER_BLACKLIST_API_ENABLED:-false}" = "true" ] && [ -n "${XLAYER_BLACKLIST_API_URL:-}" ]; then
-        CMD="$CMD --xlayer.blacklist.api-url=${XLAYER_BLACKLIST_API_URL}"
-        CMD="$CMD --xlayer.blacklist.poll-interval-secs=${XLAYER_BLACKLIST_POLL_INTERVAL:-60}"
-        CMD="$CMD --xlayer.blacklist.request-timeout-secs=${XLAYER_BLACKLIST_REQUEST_TIMEOUT:-10}"
+    BLACKLIST_CONTRACT_ADDRESS="${XLAYER_BLACKLIST_CONTRACT_ADDRESS:-}"
+    if [ -n "$BLACKLIST_CONTRACT_ADDRESS" ]; then
+        BLACKLIST_ARGS="$BLACKLIST_ARGS --xlayer.blacklist.contract-address=$BLACKLIST_CONTRACT_ADDRESS"
         BLACKLIST_SOURCE_SET=true
     fi
     if [ "$BLACKLIST_SOURCE_SET" = "false" ]; then
-        CMD="$CMD --xlayer.blacklist.addresses=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
-    fi
-    if [ "${XLAYER_BLACKLIST_POOL_FILTER:-true}" = "false" ]; then
-        CMD="$CMD --xlayer.blacklist.enable-pool-filter=false"
-    fi
-    if [ "${XLAYER_BLACKLIST_EXECUTION_FILTER:-true}" = "false" ]; then
-        CMD="$CMD --xlayer.blacklist.enable-execution-filter=false"
+        if [ "${XLAYER_BLACKLIST_DEPLOY:-false}" = "true" ]; then
+            echo "XLAYER_BLACKLIST_ENABLED=true but no source is configured yet; deploy-blacklist.sh will restart reth with XLAYER_BLACKLIST_CONTRACT_ADDRESS."
+        else
+            CMD="$CMD --xlayer.blacklist.enabled --xlayer.blacklist.addresses="
+        fi
+    else
+        CMD="$CMD --xlayer.blacklist.enabled$BLACKLIST_ARGS"
+        if [ "${XLAYER_BLACKLIST_POOL_FILTER:-true}" = "false" ]; then
+            CMD="$CMD --xlayer.blacklist.enable-pool-filter=false"
+        fi
+        if [ "${XLAYER_BLACKLIST_EXECUTION_FILTER:-true}" = "false" ]; then
+            CMD="$CMD --xlayer.blacklist.enable-execution-filter=false"
+        fi
     fi
 fi
 

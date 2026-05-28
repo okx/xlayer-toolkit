@@ -14,11 +14,16 @@ require_var() {
   fi
 }
 
-for var in OP_CONTRACTS_IMAGE_TAG DOCKER_NETWORK OP_STACK_LOCAL_DIRECTORY DEPLOYER_PRIVATE_KEY \
-  OP_PROPOSER_PRIVATE_KEY XLAYER_BLACKLIST_L1_REGISTRY_ADDRESS XLAYER_BLACKLIST_MIRROR_ADDRESS \
-  L1_RPC_URL_IN_DOCKER SEQ_TYPE; do
+for var in OP_CONTRACTS_IMAGE_TAG DOCKER_NETWORK OP_STACK_LOCAL_DIRECTORY SEQ_TYPE \
+  XLAYER_BLACKLIST_CONTRACT_ADDRESS; do
   require_var "$var"
 done
+
+L2_ADMIN_PRIVATE_KEY="${XLAYER_BLACKLIST_L2_ADMIN_PRIVATE_KEY:-${OP_PROPOSER_PRIVATE_KEY:-}}"
+if [ -z "$L2_ADMIN_PRIVATE_KEY" ]; then
+  echo "ERROR: set XLAYER_BLACKLIST_L2_ADMIN_PRIVATE_KEY or OP_PROPOSER_PRIVATE_KEY"
+  exit 1
+fi
 
 CONTRACTS_DIR="${XLAYER_BLACKLIST_CONTRACTS_DIR:-$OP_STACK_LOCAL_DIRECTORY/packages/contracts-bedrock}"
 L2_RPC_URL_DOCKER="${XLAYER_BLACKLIST_L2_RPC_URL_IN_DOCKER:-http://op-${SEQ_TYPE}-seq:8545}"
@@ -39,61 +44,55 @@ wait_for_blacklisted() {
   local max_wait="${3:-180}"
   local elapsed=0
 
-  echo "Waiting for L2 mirror isBlacklisted($account) == $expected ..."
+  echo "Waiting for L2 blacklist isBlacklisted($account) == $expected ..."
   while [ "$elapsed" -lt "$max_wait" ]; do
     local value
-    value=$(run_contracts cast call "$XLAYER_BLACKLIST_MIRROR_ADDRESS" \
+    value=$(run_contracts cast call "$XLAYER_BLACKLIST_CONTRACT_ADDRESS" \
       "isBlacklisted(address)(bool)" "$account" \
       --rpc-url "$L2_RPC_URL_DOCKER" 2>/dev/null | tail -n 1 || echo "false")
     if [ "$value" = "$expected" ]; then
-      echo "Mirror state updated: $account => $expected"
+      echo "L2 blacklist state updated: $account => $expected"
       return 0
     fi
     sleep 3
     elapsed=$((elapsed + 3))
   done
 
-  echo "ERROR: timed out waiting for mirror state"
+  echo "ERROR: timed out waiting for L2 blacklist state"
   exit 1
 }
 
-echo "Blacklist contract flow test"
-echo "  L1 registry: $XLAYER_BLACKLIST_L1_REGISTRY_ADDRESS"
-echo "  L2 mirror:   $XLAYER_BLACKLIST_MIRROR_ADDRESS"
+echo "L2 blacklist contract flow test"
+echo "  L2 contract: $XLAYER_BLACKLIST_CONTRACT_ADDRESS"
 echo "  Account:     $BLACKLISTED_ADDRESS"
 
-echo "Checking direct L2 mirror calls are rejected..."
-set +e
-DIRECT_OUTPUT=$(run_contracts cast send "$XLAYER_BLACKLIST_MIRROR_ADDRESS" \
-  "addBatch(address[])" "[$BLACKLISTED_ADDRESS]" \
-  --rpc-url "$L2_RPC_URL_DOCKER" \
-  --private-key "$OP_PROPOSER_PRIVATE_KEY" \
-  --legacy 2>&1)
-DIRECT_STATUS=$?
-set -e
-if [ "$DIRECT_STATUS" -eq 0 ]; then
-  echo "ERROR: direct L2 mirror call unexpectedly succeeded"
-  echo "$DIRECT_OUTPUT"
-  exit 1
+CURRENT_BLACKLISTED=$(run_contracts cast call "$XLAYER_BLACKLIST_CONTRACT_ADDRESS" \
+  "isBlacklisted(address)(bool)" "$BLACKLISTED_ADDRESS" \
+  --rpc-url "$L2_RPC_URL_DOCKER" 2>/dev/null | tail -n 1 || echo "false")
+if [ "$CURRENT_BLACKLISTED" = "true" ]; then
+  echo "Removing existing blacklist entry..."
+  run_contracts cast send "$XLAYER_BLACKLIST_CONTRACT_ADDRESS" \
+    "remove(address[])" "[$BLACKLISTED_ADDRESS]" \
+    --rpc-url "$L2_RPC_URL_DOCKER" \
+    --private-key "$L2_ADMIN_PRIVATE_KEY" \
+    --legacy >/dev/null
+  wait_for_blacklisted "$BLACKLISTED_ADDRESS" "false"
 fi
-echo "Direct L2 mirror call rejected as expected"
 
-echo "Sending L1 registry addBatch deposit..."
-run_contracts cast send "$XLAYER_BLACKLIST_L1_REGISTRY_ADDRESS" \
-  "addBatch(address[])" "[$BLACKLISTED_ADDRESS]" \
-  --rpc-url "$L1_RPC_URL_IN_DOCKER" \
-  --private-key "$DEPLOYER_PRIVATE_KEY" \
+echo "Adding blacklist entry..."
+run_contracts cast send "$XLAYER_BLACKLIST_CONTRACT_ADDRESS" \
+  "add(address[])" "[$BLACKLISTED_ADDRESS]" \
+  --rpc-url "$L2_RPC_URL_DOCKER" \
+  --private-key "$L2_ADMIN_PRIVATE_KEY" \
   --legacy >/dev/null
-
 wait_for_blacklisted "$BLACKLISTED_ADDRESS" "true"
 
-echo "Sending L1 registry removeBatch deposit..."
-run_contracts cast send "$XLAYER_BLACKLIST_L1_REGISTRY_ADDRESS" \
-  "removeBatch(address[])" "[$BLACKLISTED_ADDRESS]" \
-  --rpc-url "$L1_RPC_URL_IN_DOCKER" \
-  --private-key "$DEPLOYER_PRIVATE_KEY" \
+echo "Removing blacklist entry..."
+run_contracts cast send "$XLAYER_BLACKLIST_CONTRACT_ADDRESS" \
+  "remove(address[])" "[$BLACKLISTED_ADDRESS]" \
+  --rpc-url "$L2_RPC_URL_DOCKER" \
+  --private-key "$L2_ADMIN_PRIVATE_KEY" \
   --legacy >/dev/null
-
 wait_for_blacklisted "$BLACKLISTED_ADDRESS" "false"
 
-echo "Blacklist contract flow test passed"
+echo "L2 blacklist contract flow test passed"

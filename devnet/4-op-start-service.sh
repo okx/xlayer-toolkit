@@ -133,7 +133,7 @@ if [ "$LAUNCH_RPC_NODE" = "true" ]; then
 fi
 
 if [ "${XLAYER_BLACKLIST_ENABLED:-false}" = "true" ] && [ "${XLAYER_BLACKLIST_DEPLOY:-false}" = "true" ]; then
-    echo "🔧 Deploying blacklist registry and L2 mirror..."
+    echo "🔧 Deploying/configuring L2 blacklist contract..."
     bash "$SCRIPTS_DIR/deploy-blacklist.sh"
     source .env
 fi
