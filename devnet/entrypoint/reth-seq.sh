@@ -106,7 +106,25 @@ fi
 # Blacklist configuration
 if [ "${XLAYER_BLACKLIST_ENABLED:-false}" = "true" ]; then
     CMD="$CMD --xlayer.blacklist.enabled"
-    CMD="$CMD --xlayer.blacklist.addresses=${XLAYER_BLACKLIST_ADDRESSES:-0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC}"
+    BLACKLIST_SOURCE_SET=false
+    if [ -n "${XLAYER_BLACKLIST_ADDRESSES:-}" ]; then
+        CMD="$CMD --xlayer.blacklist.addresses=${XLAYER_BLACKLIST_ADDRESSES}"
+        BLACKLIST_SOURCE_SET=true
+    fi
+    BLACKLIST_MIRROR_ADDRESS="${XLAYER_BLACKLIST_MIRROR_ADDRESS:-${XLAYER_BLACKLIST_PRECOMPILE_ADDRESS:-}}"
+    if [ -n "$BLACKLIST_MIRROR_ADDRESS" ]; then
+        CMD="$CMD --xlayer.blacklist.precompile-address=$BLACKLIST_MIRROR_ADDRESS"
+        BLACKLIST_SOURCE_SET=true
+    fi
+    if [ "${XLAYER_BLACKLIST_API_ENABLED:-false}" = "true" ] && [ -n "${XLAYER_BLACKLIST_API_URL:-}" ]; then
+        CMD="$CMD --xlayer.blacklist.api-url=${XLAYER_BLACKLIST_API_URL}"
+        CMD="$CMD --xlayer.blacklist.poll-interval-secs=${XLAYER_BLACKLIST_POLL_INTERVAL:-60}"
+        CMD="$CMD --xlayer.blacklist.request-timeout-secs=${XLAYER_BLACKLIST_REQUEST_TIMEOUT:-10}"
+        BLACKLIST_SOURCE_SET=true
+    fi
+    if [ "$BLACKLIST_SOURCE_SET" = "false" ]; then
+        CMD="$CMD --xlayer.blacklist.addresses=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+    fi
     if [ "${XLAYER_BLACKLIST_POOL_FILTER:-true}" = "false" ]; then
         CMD="$CMD --xlayer.blacklist.enable-pool-filter=false"
     fi

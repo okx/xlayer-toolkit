@@ -132,6 +132,12 @@ if [ "$LAUNCH_RPC_NODE" = "true" ]; then
     fi
 fi
 
+if [ "${XLAYER_BLACKLIST_ENABLED:-false}" = "true" ] && [ "${XLAYER_BLACKLIST_DEPLOY:-false}" = "true" ]; then
+    echo "🔧 Deploying blacklist registry and L2 mirror..."
+    bash "$SCRIPTS_DIR/deploy-blacklist.sh"
+    source .env
+fi
+
 if [ "$LAUNCH_RPC_NODE2" = "true" ]; then
     if [ "$RPC_CL" = "kona" ]; then
         docker compose up -d op-kona-rpc2
