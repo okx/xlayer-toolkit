@@ -14,6 +14,9 @@ type TransferConfig struct {
 	MaxBatchSize          int             `json:"maxBatchSize"` // Maximum transactions per batch, default 100
 	GasPriceGwei          float64         `json:"gasPriceGwei"`
 	SaveTxHashes          bool            `json:"saveTxHashes"`
+	TokenApprove          string          `json:"tokenApprove"`
+	TokenTransfer         string          `json:"tokenTransfer"`
+	ApproveSpender        string          `json:"approveSpender"`
 	SimulatorParams       SimulatorParams `json:"simulatorParams"`
 	BenchmarkAccounts     []string        // 20k accounts for stress testing (both senders and receivers)
 }

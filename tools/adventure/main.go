@@ -18,11 +18,13 @@ func init() {
 const (
 	FlagConfigFile = "config-file"
 	FlagContract   = "contract"
+	FlagScenario   = "scenario"
 )
 
 var (
 	configPath   string
 	contractAddr string
+	scenario     string
 )
 
 func main() {
@@ -41,6 +43,10 @@ func main() {
 		IOBenchCmd(),
 		FibBenchCmd(),
 		CreateBenchCmd(),
+		gaslessInitCmd(),
+		gaslessBenchCmd(),
+		hybridInitCmd(),
+		hybridBenchCmd(),
 	)
 
 	if err := rootCmd.Execute(); err != nil {
@@ -263,5 +269,90 @@ Example:
 
 	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
 
+	return cmd
+}
+
+func gaslessInitCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:  "gasless-init",
+		Short: "Deploy ERC20 and register gasless whitelist",
+		Args: cobra.NoArgs,
+		Run: func(cmd *cobra.Command, args []string) {
+			if configPath == "" {
+				fmt.Println("Error: Config file (-f) is required")
+				os.Exit(1)
+			}
+			if err := bench.GaslessInit(configPath); err != nil {
+				fmt.Printf("Gasless initialization failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	return cmd
+}
+
+func gaslessBenchCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:  "gasless-bench",
+		Short: "Run gasless ERC20 benchmark with gasPrice=0",
+		Run: func(cmd *cobra.Command, args []string) {
+			if configPath == "" {
+				fmt.Println("Error: Config file (-f) is required")
+				os.Exit(1)
+			}
+			if contractAddr == "" {
+				fmt.Println("Error: Contract address (--contract) is required")
+				os.Exit(1)
+			}
+			if err := bench.GaslessBench(configPath, contractAddr, scenario); err != nil {
+				fmt.Printf("Gasless benchmark failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVar(&contractAddr, FlagContract, "", "ERC20 contract address")
+	cmd.Flags().StringVar(&scenario, FlagScenario, "transfer", "Benchmark scenario: approve or transfer")
+	return cmd
+}
+
+func hybridInitCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:  "hybrid-init <amount>",
+		Short: "Deploy BatchTransfer + ERC20 for hybrid benchmark",
+		Args: cobra.ExactArgs(1),
+		Run: func(cmd *cobra.Command, args []string) {
+			if configPath == "" {
+				fmt.Println("Error: Config file (-f) is required")
+				os.Exit(1)
+			}
+			if err := bench.HybridInit(args[0], configPath); err != nil {
+				fmt.Printf("Hybrid initialization failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	return cmd
+}
+
+func hybridBenchCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:  "hybrid-bench",
+		Short: "Run hybrid benchmark with alternating gasless/normal transactions",
+		Run: func(cmd *cobra.Command, args []string) {
+			if configPath == "" {
+				fmt.Println("Error: Config file (-f) is required")
+				os.Exit(1)
+			}
+			if err := bench.HybridBench(configPath, contractAddr); err != nil {
+				fmt.Printf("Hybrid benchmark failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVar(&contractAddr, FlagContract, "", "ERC20 contract address")
 	return cmd
 }

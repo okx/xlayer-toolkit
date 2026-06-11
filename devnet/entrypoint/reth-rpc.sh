@@ -92,4 +92,10 @@ if [ "${XLAYER_INTERCEPT_ENABLED:-false}" = "true" ]; then
     fi
 fi
 
+# Gasless configuration
+if [ "${ENABLE_GASLESS:-false}" = "true" ]; then
+    CMD="$CMD --rollup.allow-gasless"
+    CMD="$CMD --rollup.gasless-mock-gas-price-percentile=${GASLESS_MOCK_GAS_PRICE_PERCENTILE:-0.1}"
+fi
+
 exec $CMD

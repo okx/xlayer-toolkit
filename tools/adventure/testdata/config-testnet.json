@@ -1,0 +1,14 @@
+{
+  "rpc": ["https://xlayertestrpc.okx.com"],
+  "accounts": 100,
+  "senderPrivateKey": "",
+  "concurrency": 4,
+  "mempoolPauseThreshold": 100000,
+  "targetTPS": 0,
+  "maxBatchSize": 100,
+  "gasPriceGwei": 0.1,
+  "saveTxHashes": false,
+  "tokenApprove": "",
+  "tokenTransfer": "",
+  "approveSpender": "0x203B9aD06aeb929427E233587F0020661dd23B11"
+}

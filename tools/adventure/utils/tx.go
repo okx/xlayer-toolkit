@@ -40,11 +40,11 @@ var (
 	writerWg      sync.WaitGroup
 )
 
-// getCachedChainId returns cached chainId - only queries once
-func getCachedChainId(ethClient *EthClient) (*big.Int, error) {
+// getChainID returns cached chainId - only queries once via the Client interface
+func getChainID(cli Client) (*big.Int, error) {
 	var err error
 	chainIdOnce.Do(func() {
-		cachedChainId, err = ethClient.ChainID(context.Background())
+		cachedChainId, err = cli.ChainID(context.Background())
 	})
 	return cachedChainId, err
 }
@@ -148,6 +148,16 @@ func NewTxParam(to *ethcmn.Address, amount *big.Int, gasLimit uint64, gasPrice *
 		gasPrice,
 		data,
 	}
+}
+
+// GetGasPrice returns the gas price of the transaction parameter
+func (p TxParam) GetGasPrice() *big.Int {
+	return p.gasPrice
+}
+
+// GetData returns the transaction data
+func (p TxParam) GetData() []byte {
+	return p.data
 }
 
 func RunTxs(e func(ethcmn.Address) []TxParam) {
@@ -312,24 +322,16 @@ func hexToInt(hexStr string) int {
 // executeBatch executes transactions for multiple accounts in batch
 func executeBatch(gIndex int, cli Client, accounts []*EthAccount, e func(ethcmn.Address) []TxParam, limiter *rate.Limiter) {
 	maxBatchSize := TransferCfg.MaxBatchSize
-	// Check if batch sending is supported
-	ethClient, ok := cli.(*EthClient)
-	if !ok {
-		panic("eth client is not a eth client")
-	}
 
-	// Get transaction parameter template (use first transaction from first account as template)
 	if len(accounts) == 0 {
 		return
 	}
 
 	eParams := e(accounts[0].caller)
-	txTemplate := eParams[0] // Always only 1, all transactions use the same parameters
+	txTemplate := eParams[0]
 
-	// Calculate total transactions
 	totalTxs := len(accounts)
 
-	// Send in batches
 	for i := 0; i < totalTxs; i += maxBatchSize {
 		end := i + maxBatchSize
 		if end > totalTxs {
@@ -342,20 +344,19 @@ func executeBatch(gIndex int, cli Client, accounts []*EthAccount, e func(ethcmn.
 			endAccountIndex = len(accounts)
 		}
 
-		sendSimpleBatch(gIndex, ethClient, txTemplate, accounts[startAccountIndex:endAccountIndex], limiter)
+		sendSimpleBatch(gIndex, cli, txTemplate, accounts[startAccountIndex:endAccountIndex], limiter)
 
 		time.Sleep(time.Millisecond * 50)
 	}
 }
 
-func sendSimpleBatch(gIndex int, ethClient *EthClient, txTemplate TxParam, accounts []*EthAccount, limiter *rate.Limiter) {
+func sendSimpleBatch(gIndex int, cli Client, txTemplate TxParam, accounts []*EthAccount, limiter *rate.Limiter) {
 	if len(accounts) == 0 {
 		return
 	}
 
-	// Build and sign all transactions
 	var signedTxs []*types.Transaction
-	chainId, err := getCachedChainId(ethClient)
+	chainId, err := getChainID(cli)
 	if err != nil {
 		log.Printf("[g%d] failed to get chainId: %v\n", gIndex, err)
 		return
@@ -364,7 +365,6 @@ func sendSimpleBatch(gIndex int, ethClient *EthClient, txTemplate TxParam, accou
 
 	ctx := context.Background()
 	for _, acc := range accounts {
-		// Apply rate limiting before processing each transaction
 		if limiter != nil {
 			if err := limiter.Wait(ctx); err != nil {
 				log.Printf("[g%d] rate limiter error: %v\n", gIndex, err)
@@ -373,16 +373,14 @@ func sendSimpleBatch(gIndex int, ethClient *EthClient, txTemplate TxParam, accou
 		}
 
 		acc.Lock()
-		if err := acc.SetNonce(ethClient); err != nil {
+		if err := acc.SetNonce(cli); err != nil {
 			log.Printf("[g%d] failed to query nonce: %s\n", gIndex, err)
 			acc.Unlock()
 			continue
 		}
 
-		// Create transaction
-		// Use gasPrice from txTemplate if set, otherwise fallback to defaultGasPrice
 		gasPrice := defaultGasPrice
-		if txTemplate.gasPrice != nil && txTemplate.gasPrice.Cmp(big.NewInt(0)) > 0 {
+		if txTemplate.gasPrice != nil {
 			gasPrice = txTemplate.gasPrice
 		}
 		var unsignedTx *types.Transaction
@@ -405,16 +403,12 @@ func sendSimpleBatch(gIndex int, ethClient *EthClient, txTemplate TxParam, accou
 			)
 		}
 
-		// Sign transaction
 		signedTx, err := types.SignTx(unsignedTx, signer, acc.GetPrivateKey())
 		if err != nil {
 			log.Printf("[g%d] failed to sign tx: %v\n", gIndex, err)
 			acc.Unlock()
 			continue
 		}
-
-		// debug
-		// println("tx hash:", signedTx.Hash().Hex())
 
 		signedTxs = append(signedTxs, signedTx)
 		acc.Unlock()
@@ -424,26 +418,22 @@ func sendSimpleBatch(gIndex int, ethClient *EthClient, txTemplate TxParam, accou
 		return
 	}
 
-	// Use batch send interface
-	txHashes, err := ethClient.SendMultipleEthereumTx(signedTxs)
+	txHashes, err := cli.SendMultipleEthereumTx(signedTxs)
 	if err != nil {
 		log.Printf("[g%d] batch send failed: %v\n", gIndex, err)
 		if strings.Contains(err.Error(), "Transaction already exists") {
 			noncePlus1(accounts)
 		} else if strings.Contains(err.Error(), "nonce too low") {
-			queryNonce(ethClient, accounts)
+			queryNonceViaClient(cli, accounts)
 		}
 		return
 	}
 
-	// Count successful transactions and update nonce
 	successCount := 0
 	for i, txHash := range txHashes {
 		if txHash != (ethcmn.Hash{}) {
-			// Send successful, update corresponding account's nonce
 			accounts[i].AddNonce()
 			successCount++
-			// Write tx hash asynchronously if enabled
 			writeTxHashAsync(txHash.Hex())
 		}
 	}
@@ -459,9 +449,9 @@ func noncePlus1(accounts []*EthAccount) {
 	}
 }
 
-func queryNonce(ethClient *EthClient, accounts []*EthAccount) {
+func queryNonceViaClient(cli Client, accounts []*EthAccount) {
 	for _, acc := range accounts {
 		acc.queried = false
-		_ = acc.SetNonce(ethClient)
+		_ = acc.SetNonce(cli)
 	}
 }

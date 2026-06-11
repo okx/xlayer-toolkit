@@ -207,6 +207,8 @@ services:
     image: "${OP_RETH_IMAGE_TAG}"
     container_name: op-reth-seq
     entrypoint: /entrypoint/reth-seq.sh
+    environment:
+      - ENABLE_GASLESS=${ENABLE_GASLESS:-false}
     env_file:
       - .env
     # Enable privileged mode for perf profiling

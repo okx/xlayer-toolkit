@@ -55,6 +55,10 @@ else
     sed_inplace 's/"number": "0x0"/"number": "'"$NEXT_BLOCK_NUMBER_HEX"'"/' ./config-op/genesis-reth.json
 fi
 
+# Inject CREATE2 factory into genesis (unconditional, required for gasless proxy deployment)
+echo "🔧 Injecting CREATE2 factory into genesis..."
+./gasless/genesis-factory.sh
+
 # Extract contract addresses from state.json and update .env file
 echo "🔧 Extracting contract addresses from state.json..."
 PWD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
