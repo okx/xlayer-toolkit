@@ -1,0 +1,13 @@
+# Preserve the project's existing CIS security entry point.
+# Set the project CI/CD configuration file to .gitlab-ci.yml after merge.
+include:
+  - project: devops-public/components/security
+    ref: okone-default
+    file: /ci.yml
+  - component: gitlab.okg.com/devops-public/components/security/claude-security-diff@okone-default
+    inputs:
+      JOB_WHEN: on_success
+  - component: gitlab.okg.com/devops-public/components/security/claude-security@okone-default
+
+stages:
+  - Code Check
