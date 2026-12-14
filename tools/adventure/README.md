@@ -92,7 +92,8 @@ adventure create-bench -f ./testdata/config.json
 make precompile PRECOMPILE_SCHEME=ml-dsa     # or slh-dsa; PQ_KEYS=16 sets how many keys to register
 
 # Or run manually:
-make pq-vectors PRECOMPILE_SCHEME=slh-dsa    # signs vectors with the same crates the chain uses
+make pq-vectors PRECOMPILE_SCHEME=slh-dsa    # signs vectors with go-parent-sdk (needs the submodule, see below)
+make pq-verify PRECOMPILE_SCHEME=slh-dsa     # optional: re-verify them with the chain's own Rust verifier
 adventure precompile-init 10ETH --scheme slh-dsa -f ./testdata/config.json
 adventure precompile-bench --scheme slh-dsa -f ./testdata/config.json
 adventure precompile-status -f ./testdata/config.json   # signatures verified on-chain, per key
@@ -193,8 +194,15 @@ precompile (`0x…0100` ML-DSA-65, `0x…0101` SLH-DSA-SHA2-128s), and bumps a p
   must return 0) and aborts otherwise, so a node without the precompiles cannot produce a
   misleading TPS number. The precompiles exist only on XLayer chain ids (195 for devnet) and are on
   by default there; nothing needs enabling.
-- Vectors come from `crates/xlayer-pq-vectors` (Rust, same `libcrux-ml-dsa` / `slh-dsa` pins as the
-  chain), which self-verifies each one. The bench itself has no PQ crypto.
+- Vectors are signed by `adventure pq-vectors` using `go-parent-sdk` (`crypto/mldsa`, `crypto/slhdsa`),
+  vendored as the git submodule `third_party/go-parent-sdk`, pinned to a commit and wired in through a
+  `replace` in `go.mod`. Initialise it once with
+  `git submodule update --init tools/adventure/third_party/go-parent-sdk`. To move to a newer SDK
+  commit, check it out inside the submodule and commit the new pointer. Each vector is verified
+  before it is written.
+- `make pq-verify` re-verifies the vectors with `crates/xlayer-pq-vectors` (Rust, the same
+  `libcrux-ml-dsa` / `slh-dsa` pins as the chain). Both schemes pass this cross-check; for SLH-DSA the
+  Go and Rust tools derive identical keys.
 - One signed digest is reused per key, with no replay protection, so every tx pays for a full
   verification. Accounts are spread round-robin over the registered keys.
 - `precompileParams.invalidRatio` (0..1) makes that fraction of keys send a tampered signature; those

@@ -1,0 +1,3 @@
+[submodule "tools/adventure/third_party/go-parent-sdk"]
+	path = tools/adventure/third_party/go-parent-sdk
+	url = git@gitlab.okg.com:wallet-sign-core/go-parent-sdk.git

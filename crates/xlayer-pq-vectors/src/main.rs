@@ -51,8 +51,44 @@ fn self_check(scheme: &str, pk: &[u8], msg: &[u8; 32], sig: &[u8]) -> bool {
     }
 }
 
+/// Verifies every vector in `path` with the precompile's verifier code. Used to cross-check
+/// vectors produced by other implementations (e.g. a Go SDK).
+fn verify_file(scheme: &str, path: &str) -> ExitCode {
+    let unhex = |v: &serde_json::Value| {
+        hex::decode(v.as_str().unwrap_or_default().trim_start_matches("0x")).unwrap_or_default()
+    };
+    let Ok(data) = fs::read(path) else {
+        eprintln!("cannot read {path}");
+        return ExitCode::from(2);
+    };
+    let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&data) else {
+        eprintln!("invalid json in {path}");
+        return ExitCode::from(2);
+    };
+    let vectors = doc["vectors"].as_array().cloned().unwrap_or_default();
+    let ok = vectors
+        .iter()
+        .enumerate()
+        .filter(|(i, v)| {
+            let (pk, sig) = (unhex(&v["pk"]), unhex(&v["sig"]));
+            let good = <[u8; 32]>::try_from(unhex(&v["digest"]).as_slice())
+                .map(|msg| self_check(scheme, &pk, &msg, &sig))
+                .unwrap_or(false);
+            if !good {
+                eprintln!("vector {i} FAILED verification");
+            }
+            good
+        })
+        .count();
+    eprintln!("{ok}/{} {scheme} vectors verified", vectors.len());
+    if ok == vectors.len() && ok > 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
+    if args.len() == 4 && args[1] == "verify" {
+        return verify_file(&args[2], &args[3]);
+    }
     if args.len() != 4 {
         eprintln!("usage: {} <ml-dsa|slh-dsa> <count> <out.json>", args[0]);
         return ExitCode::from(2);

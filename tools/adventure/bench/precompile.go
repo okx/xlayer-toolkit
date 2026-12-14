@@ -26,8 +26,8 @@ import (
 //
 // Every bench tx is an ordinary EOA tx to the PQAccount contract (simulator/src/PQAccount.sol),
 // which verifies a pre-signed ML-DSA-65 / SLH-DSA-SHA2-128s signature through the XLayer precompile
-// and bumps a counter. Signatures come from testdata/pq-vectors-<scheme>.json, produced by the
-// crates/xlayer-pq-vectors tool (`make pq-vectors`), so the bench itself needs no PQ crypto.
+// and bumps a counter. Signatures come from testdata/pq-vectors-<scheme>.json, produced by
+// `adventure pq-vectors` (`make pq-vectors`, see pqvectors.go), so the bench itself only replays them.
 
 const (
 	// SchemeMLDSA selects the ML-DSA-65 precompile.

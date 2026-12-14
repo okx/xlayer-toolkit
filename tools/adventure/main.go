@@ -30,6 +30,8 @@ var (
 	routerAddr      string
 	tokenAddr       string
 	schemeFlag      string
+	pqCount         int
+	pqOut           string
 )
 
 func main() {
@@ -54,6 +56,7 @@ func main() {
 		IOBenchCmd(),
 		FibBenchCmd(),
 		CreateBenchCmd(),
+		pqVectorsCmd(),
 		precompileInitCmd(),
 		precompileBenchCmd(),
 		precompileStatusCmd(),
@@ -470,6 +473,29 @@ Example:
 
 	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
 
+	return cmd
+}
+
+func pqVectorsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "pq-vectors",
+		Short: "Generate signed ML-DSA-65 / SLH-DSA vectors for the precompile benchmark",
+		Long: `Sign deterministic test vectors with go-parent-sdk and write them to
+testdata/pq-vectors-<scheme>.json (or --out). Every vector is verified before it is written.
+
+Example:
+  adventure pq-vectors --scheme slh-dsa --count 16`,
+		Args: cobra.NoArgs,
+		Run: func(cmd *cobra.Command, args []string) {
+			if err := bench.GeneratePQVectors(schemeFlag, pqCount, pqOut); err != nil {
+				fmt.Printf("pq-vectors failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVar(&schemeFlag, "scheme", "ml-dsa", "Signature scheme: ml-dsa or slh-dsa")
+	cmd.Flags().IntVar(&pqCount, "count", 16, "Number of keys/vectors to generate")
+	cmd.Flags().StringVar(&pqOut, "out", "", "Output file (default testdata/pq-vectors-<scheme>.json)")
 	return cmd
 }
 
