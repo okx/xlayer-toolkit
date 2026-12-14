@@ -122,3 +122,12 @@ func TestGeneratePQVectorsRejectsBadInput(t *testing.T) {
 		t.Error("a rejected call still wrote an output file")
 	}
 }
+
+func TestGeneratePQVectorsMLDSASeedMatchesXLayerRustTool(t *testing.T) {
+	// Vector i seeds ML-DSA key generation with index(8 bytes, big endian) || 24 zero bytes.
+	want := make([]byte, 32)
+	want[7] = 5
+	if !bytes.Equal(mldsaSeed(5), want) {
+		t.Fatalf("mldsaSeed(5) = %x, want %x", mldsaSeed(5), want)
+	}
+}

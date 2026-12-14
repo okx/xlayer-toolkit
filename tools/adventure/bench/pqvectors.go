@@ -2,7 +2,6 @@ package bench
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -29,19 +28,21 @@ func pqDigest(i int) []byte {
 	return d
 }
 
-// mldsaMasterSeed is a fixed, public test seed. It must never be used for real keys.
-func mldsaMasterSeed() []byte {
-	sum := sha256.Sum256([]byte("xlayer-adventure ML-DSA-65 test vectors"))
-	return sum[:]
+// mldsaSeed matches the Rust tool: index (8 bytes, big endian) followed by 24 zero bytes.
+// These are public, deliberately insecure test seeds; never use them for real keys.
+func mldsaSeed(i int) []byte {
+	seed := make([]byte, mldsa.SeedSize)
+	binary.BigEndian.PutUint64(seed, uint64(i))
+	return seed
 }
 
 func mldsaVector(i int) (pqVectorJSON, error) {
-	keys, err := mldsa.DeriveKey(mldsa.Algorithm65, mldsaMasterSeed(), []uint32{0x80000000 | uint32(i)})
+	keys, err := mldsa.GenerateKeyFromSeed(mldsa.Algorithm65, mldsaSeed(i))
 	if err != nil {
 		return pqVectorJSON{}, err
 	}
 	digest := pqDigest(i)
-	sig, err := keys.Sign(mldsa.Algorithm65, digest, nil)
+	sig, err := keys.SignDeterministic(mldsa.Algorithm65, digest, nil)
 	if err != nil {
 		return pqVectorJSON{}, err
 	}

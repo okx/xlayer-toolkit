@@ -201,8 +201,8 @@ precompile (`0x…0100` ML-DSA-65, `0x…0101` SLH-DSA-SHA2-128s), and bumps a p
   commit, check it out inside the submodule and commit the new pointer. Each vector is verified
   before it is written.
 - `make pq-verify` re-verifies the vectors with `crates/xlayer-pq-vectors` (Rust, the same
-  `libcrux-ml-dsa` / `slh-dsa` pins as the chain). Both schemes pass this cross-check; for SLH-DSA the
-  Go and Rust tools derive identical keys.
+  `libcrux-ml-dsa` / `slh-dsa` pins as the chain). Both schemes pass this cross-check, and the Go and Rust tools derive identical keys
+  (ML-DSA signatures are byte-identical too, since both sign deterministically).
 - One signed digest is reused per key, with no replay protection, so every tx pays for a full
   verification. Accounts are spread round-robin over the registered keys.
 - `precompileParams.invalidRatio` (0..1) makes that fraction of keys send a tampered signature; those
