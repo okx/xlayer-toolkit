@@ -96,9 +96,8 @@ adventure precompile-init 10ETH --scheme slh-dsa --keys 16 -f ./testdata/config.
 adventure precompile-bench --scheme slh-dsa -f ./testdata/config.json
 adventure precompile-status -f ./testdata/config.json   # signatures verified on-chain, per key
 
-# Optional: export the signed vectors as JSON and re-verify them with the chain's own Rust verifier
+# Optional: export the signed vectors as JSON
 make pq-vectors PRECOMPILE_SCHEME=slh-dsa
-make pq-verify PRECOMPILE_SCHEME=slh-dsa
 ```
 
 **Notes:**
@@ -206,9 +205,6 @@ precompile (`0x…0100` ML-DSA-65, `0x…0101` SLH-DSA-SHA2-128s), and bumps a p
   The number of keys comes from `--keys`, else `precompileParams.keys`, else 16 (`PQ_KEYS` in
   the Makefile); slh-dsa supports at most 256.
 - `adventure pq-vectors` exports the same vectors as `testdata/pq-vectors-<scheme>.json`.
-- `make pq-verify` re-verifies the exported vectors with `crates/xlayer-pq-vectors` (Rust, the same
-  `libcrux-ml-dsa` / `slh-dsa` pins as the chain). Both schemes pass this cross-check, and the Go and Rust tools derive identical keys
-  (ML-DSA signatures are byte-identical too, since both sign deterministically).
 - One signed digest is reused per key, with no replay protection, so every tx pays for a full
   verification. Accounts are spread round-robin over the registered keys.
 - `precompileParams.invalidRatio` (0..1) makes that fraction of keys send a tampered signature; those

@@ -17,7 +17,7 @@ import (
 // reproducible. The vectors hold only public data: public key, digest and signature.
 
 // maxSLHDSAVectors is the number of distinct keys: they are derived from one seed byte, the same
-// scheme the Rust cross-check tool (crates/xlayer-pq-vectors) uses.
+// scheme the SDK's chain-verifier test fixture uses.
 const maxSLHDSAVectors = 256
 
 // pqDigest is the 32-byte message signed by vector i: index(8B, big endian) ++ "xlayerPQ" ++ zeros.
@@ -28,7 +28,7 @@ func pqDigest(i int) []byte {
 	return d
 }
 
-// mldsaSeed matches the Rust tool: index (8 bytes, big endian) followed by 24 zero bytes.
+// mldsaSeed: index (8 bytes, big endian) followed by 24 zero bytes.
 // These are public, deliberately insecure test seeds; never use them for real keys.
 func mldsaSeed(i int) []byte {
 	seed := make([]byte, mldsa.SeedLen)
@@ -53,7 +53,7 @@ func mldsaVector(i int) (pqVector, error) {
 	return pqVector{pk: pk, digest: digest, sig: sig}, nil
 }
 
-// slhdsaSeed matches the Rust tool: SK.seed=[b;16], SK.prf=[b^0x55;16], PK.seed=[b^0xaa;16].
+// slhdsaSeed: SK.seed=[b;16], SK.prf=[b^0x55;16], PK.seed=[b^0xaa;16].
 func slhdsaSeed(i int) []byte {
 	b := byte(i)
 	return bytes.Join([][]byte{
@@ -117,7 +117,7 @@ func SignPQVectors(scheme string, count int) ([]pqVector, error) {
 }
 
 // GeneratePQVectors exports `count` signed vectors for the scheme as JSON to out (default
-// testdata/pq-vectors-<scheme>.json), e.g. for the Rust cross-check (`make pq-verify`).
+// testdata/pq-vectors-<scheme>.json).
 func GeneratePQVectors(schemeFlag string, count int, out string) error {
 	scheme, err := resolveScheme(schemeFlag)
 	if err != nil {

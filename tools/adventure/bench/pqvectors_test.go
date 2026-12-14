@@ -78,7 +78,7 @@ func TestGeneratePQVectorsPublicKeysAreReproducible(t *testing.T) {
 	}
 }
 
-func TestGeneratePQVectorsSLHDSAMatchesXLayerRustToolKeys(t *testing.T) {
+func TestSLHDSASeedLayout(t *testing.T) {
 	// Vector 0 uses seed bytes b=0: SK.seed=[0;16], SK.prf=[0x55;16], PK.seed=[0xaa;16].
 	want := bytes.Join([][]byte{bytes.Repeat([]byte{0}, 16), bytes.Repeat([]byte{0x55}, 16), bytes.Repeat([]byte{0xaa}, 16)}, nil)
 	if !bytes.Equal(slhdsaSeed(0), want) {
@@ -155,7 +155,7 @@ func TestGeneratePQVectorsRejectsBadInput(t *testing.T) {
 	}
 }
 
-func TestGeneratePQVectorsMLDSASeedMatchesXLayerRustTool(t *testing.T) {
+func TestMLDSASeedLayout(t *testing.T) {
 	// Vector i seeds ML-DSA key generation with index(8 bytes, big endian) || 24 zero bytes.
 	want := make([]byte, 32)
 	want[7] = 5

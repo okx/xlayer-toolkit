@@ -1,4 +1,4 @@
-.PHONY: build lint erc20 uni gasless hybrid native io fib create pq-vectors pq-verify precompile
+.PHONY: build lint erc20 uni gasless hybrid native io fib create pq-vectors precompile
 
 # Configuration variables
 CONFIG_FILE := ./testdata/config.json
@@ -101,16 +101,12 @@ create: build
 	@adventure create-bench -f $(CONFIG_FILE)
 	@echo "✅ create contract test completed!"
 
-# Export the signed ML-DSA-65 / SLH-DSA vectors as JSON (for inspection and `make pq-verify`). The bench
+# Export the signed ML-DSA-65 / SLH-DSA vectors as JSON (for inspection). The bench
 # itself signs in-process with the xlayer-sdk Go PQC SDK (third_party/xlayer-sdk submodule); this is not a prerequisite.
 # Run `git submodule update --init tools/adventure/third_party/xlayer-sdk` first.
 pq-vectors: build
 	@echo "🔑 Generating $(PQ_KEYS) $(PRECOMPILE_SCHEME) vectors..."
 	@adventure pq-vectors --scheme $(PRECOMPILE_SCHEME) --count $(PQ_KEYS)
-
-# Optional cross-check: verify the generated vectors with the exact crates the chain's precompiles use.
-pq-verify:
-	@cargo run -q --release -p xlayer-pq-vectors --manifest-path ../../Cargo.toml -- verify $(PRECOMPILE_SCHEME) testdata/pq-vectors-$(PRECOMPILE_SCHEME).json
 
 # ML-DSA / SLH-DSA precompile stress test through the PQAccount contract (init + bench)
 precompile: build
