@@ -480,7 +480,7 @@ func pqVectorsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pq-vectors",
 		Short: "Generate signed ML-DSA-65 / SLH-DSA vectors for the precompile benchmark",
-		Long: `Sign deterministic test vectors with go-parent-sdk and write them to
+		Long: `Sign deterministic test vectors with the xlayer-sdk Go PQC SDK and write them to
 testdata/pq-vectors-<scheme>.json (or --out). Every vector is verified before it is written.
 
 Example:

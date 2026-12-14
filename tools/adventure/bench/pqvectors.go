@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"os"
 
-	"gitlab.okg.com/wallet-sign-core/go-parent-sdk/crypto/mldsa"
-	"gitlab.okg.com/wallet-sign-core/go-parent-sdk/crypto/slhdsa"
+	"gitlab.okg.com/github/xlayer-sdk/pqc/go/mldsa"
+	"gitlab.okg.com/github/xlayer-sdk/pqc/go/slhdsa"
 )
 
-// Signed test vectors for the precompile bench, produced with go-parent-sdk (vendored as the
-// third_party/go-parent-sdk submodule). Keys are derived from the vector index, so the output is
+// Signed test vectors for the precompile bench, produced with the xlayer-sdk Go PQC SDK (vendored as
+// the third_party/xlayer-sdk submodule, module gitlab.okg.com/github/xlayer-sdk/pqc/go). Keys are derived from the vector index, so the output is
 // reproducible. The vectors hold only public data: public key, digest and signature.
 
 // maxSLHDSAVectors is the number of distinct keys: they are derived from one seed byte, the same
@@ -31,24 +31,24 @@ func pqDigest(i int) []byte {
 // mldsaSeed matches the Rust tool: index (8 bytes, big endian) followed by 24 zero bytes.
 // These are public, deliberately insecure test seeds; never use them for real keys.
 func mldsaSeed(i int) []byte {
-	seed := make([]byte, mldsa.SeedSize)
+	seed := make([]byte, mldsa.SeedLen)
 	binary.BigEndian.PutUint64(seed, uint64(i))
 	return seed
 }
 
 func mldsaVector(i int) (pqVectorJSON, error) {
-	keys, err := mldsa.GenerateKeyFromSeed(mldsa.Algorithm65, mldsaSeed(i))
+	key, err := mldsa.KeyFromSeed(mldsaSeed(i))
 	if err != nil {
 		return pqVectorJSON{}, err
 	}
 	digest := pqDigest(i)
-	sig, err := keys.SignDeterministic(mldsa.Algorithm65, digest, nil)
+	sig, err := key.SignDeterministic(digest)
 	if err != nil {
 		return pqVectorJSON{}, err
 	}
-	pk := keys.PublicKey()
-	if !mldsa.Verify(mldsa.Algorithm65, pk, digest, nil, sig) {
-		return pqVectorJSON{}, fmt.Errorf("vector %d failed self-verification", i)
+	pk := key.PublicKey()
+	if ok, err := mldsa.Verify(pk, digest, sig); err != nil || !ok {
+		return pqVectorJSON{}, fmt.Errorf("vector %d failed self-verification (%v)", i, err)
 	}
 	return encodeVector(pk, digest, sig), nil
 }
@@ -64,18 +64,18 @@ func slhdsaSeed(i int) []byte {
 }
 
 func slhdsaVector(i int) (pqVectorJSON, error) {
-	keys, err := slhdsa.GenerateKeyFromSeed(slhdsa.AlgorithmSHA2128s, slhdsaSeed(i))
+	key, err := slhdsa.KeyFromSeed(slhdsaSeed(i))
 	if err != nil {
 		return pqVectorJSON{}, err
 	}
 	digest := pqDigest(i)
-	sig, err := keys.SignDeterministic(slhdsa.AlgorithmSHA2128s, digest, nil)
+	sig, err := key.SignDeterministic(digest)
 	if err != nil {
 		return pqVectorJSON{}, err
 	}
-	pk := keys.PublicKey()
-	if !slhdsa.Verify(slhdsa.AlgorithmSHA2128s, pk, digest, nil, sig) {
-		return pqVectorJSON{}, fmt.Errorf("vector %d failed self-verification", i)
+	pk := key.PublicKey()
+	if ok, err := slhdsa.Verify(pk, digest, sig); err != nil || !ok {
+		return pqVectorJSON{}, fmt.Errorf("vector %d failed self-verification (%v)", i, err)
 	}
 	return encodeVector(pk, digest, sig), nil
 }

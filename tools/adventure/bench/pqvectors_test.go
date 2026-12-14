@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"gitlab.okg.com/wallet-sign-core/go-parent-sdk/crypto/mldsa"
-	"gitlab.okg.com/wallet-sign-core/go-parent-sdk/crypto/slhdsa"
+	"gitlab.okg.com/github/xlayer-sdk/pqc/go/mldsa"
+	"gitlab.okg.com/github/xlayer-sdk/pqc/go/slhdsa"
 )
 
 func generate(t *testing.T, scheme string, count int) (string, pqVectorFile) {
@@ -31,10 +31,12 @@ func generate(t *testing.T, scheme string, count int) (string, pqVectorFile) {
 func TestGeneratePQVectorsProducesVerifiableVectorsOfPrecompileSize(t *testing.T) {
 	verifiers := map[string]func(pk, digest, sig []byte) bool{
 		SchemeMLDSA: func(pk, digest, sig []byte) bool {
-			return mldsa.Verify(mldsa.Algorithm65, pk, digest, nil, sig)
+			ok, err := mldsa.Verify(pk, digest, sig)
+			return err == nil && ok
 		},
 		SchemeSLHDSA: func(pk, digest, sig []byte) bool {
-			return slhdsa.Verify(slhdsa.AlgorithmSHA2128s, pk, digest, nil, sig)
+			ok, err := slhdsa.Verify(pk, digest, sig)
+			return err == nil && ok
 		},
 	}
 	for scheme, verify := range verifiers {

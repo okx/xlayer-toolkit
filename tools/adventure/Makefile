@@ -101,8 +101,8 @@ create: build
 	@adventure create-bench -f $(CONFIG_FILE)
 	@echo "✅ create contract test completed!"
 
-# Generate signed ML-DSA-65 / SLH-DSA vectors with go-parent-sdk (third_party/go-parent-sdk submodule).
-# Run `git submodule update --init tools/adventure/third_party/go-parent-sdk` first.
+# Generate signed ML-DSA-65 / SLH-DSA vectors with the xlayer-sdk Go PQC SDK (third_party/xlayer-sdk submodule).
+# Run `git submodule update --init tools/adventure/third_party/xlayer-sdk` first.
 pq-vectors: build
 	@echo "🔑 Generating $(PQ_KEYS) $(PRECOMPILE_SCHEME) vectors..."
 	@adventure pq-vectors --scheme $(PRECOMPILE_SCHEME) --count $(PQ_KEYS)
