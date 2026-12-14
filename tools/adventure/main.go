@@ -31,6 +31,7 @@ var (
 	tokenAddr       string
 	schemeFlag      string
 	pqCount         int
+	pqKeys          int
 	pqOut           string
 )
 
@@ -504,7 +505,7 @@ func precompileInitCmd() *cobra.Command {
 		Use:   "precompile-init <amount>",
 		Short: "Prepare the ML-DSA / SLH-DSA precompile benchmark",
 		Long: `Check the PQ precompile is live, fund the bench accounts, deploy PQAccount and register keys.
-Needs testdata/pq-vectors-<scheme>.json (make pq-vectors).
+Signs the vectors itself with the xlayer-sdk Go PQC SDK; no vector file is needed.
 
 Example:
   adventure precompile-init 10ETH --scheme ml-dsa -f ./testdata/config.json`,
@@ -514,7 +515,7 @@ Example:
 				fmt.Println("Error: Config file (-f) is required")
 				os.Exit(1)
 			}
-			if err := bench.PrecompileInit(args[0], configPath, schemeFlag); err != nil {
+			if err := bench.PrecompileInit(args[0], configPath, schemeFlag, pqKeys); err != nil {
 				fmt.Printf("precompile initialization failed: %v\n", err)
 				os.Exit(1)
 			}
@@ -522,6 +523,7 @@ Example:
 	}
 	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
 	cmd.Flags().StringVar(&schemeFlag, "scheme", "", "Signature scheme: ml-dsa or slh-dsa (default: precompileParams.scheme)")
+	cmd.Flags().IntVar(&pqKeys, "keys", 0, "Number of PQ keys to register (default: precompileParams.keys, else 16)")
 	return cmd
 }
 

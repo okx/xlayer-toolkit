@@ -101,7 +101,8 @@ create: build
 	@adventure create-bench -f $(CONFIG_FILE)
 	@echo "✅ create contract test completed!"
 
-# Generate signed ML-DSA-65 / SLH-DSA vectors with the xlayer-sdk Go PQC SDK (third_party/xlayer-sdk submodule).
+# Export the signed ML-DSA-65 / SLH-DSA vectors as JSON (for inspection and `make pq-verify`). The bench
+# itself signs in-process with the xlayer-sdk Go PQC SDK (third_party/xlayer-sdk submodule); this is not a prerequisite.
 # Run `git submodule update --init tools/adventure/third_party/xlayer-sdk` first.
 pq-vectors: build
 	@echo "🔑 Generating $(PQ_KEYS) $(PRECOMPILE_SCHEME) vectors..."
@@ -112,9 +113,9 @@ pq-verify:
 	@cargo run -q --release -p xlayer-pq-vectors --manifest-path ../../Cargo.toml -- verify $(PRECOMPILE_SCHEME) testdata/pq-vectors-$(PRECOMPILE_SCHEME).json
 
 # ML-DSA / SLH-DSA precompile stress test through the PQAccount contract (init + bench)
-precompile: build pq-vectors
+precompile: build
 	@echo "🚀 Starting $(PRECOMPILE_SCHEME) precompile test..."
-	@adventure precompile-init $(INIT_AMOUNT) --scheme $(PRECOMPILE_SCHEME) -f $(CONFIG_FILE)
+	@adventure precompile-init $(INIT_AMOUNT) --scheme $(PRECOMPILE_SCHEME) --keys $(PQ_KEYS) -f $(CONFIG_FILE)
 	@sleep 10
 	@adventure precompile-bench --scheme $(PRECOMPILE_SCHEME) -f $(CONFIG_FILE)
 	@echo "✅ Precompile test completed!"

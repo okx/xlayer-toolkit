@@ -42,6 +42,9 @@ type PQParams struct {
 	// InvalidRatio is the fraction [0,1] of keys whose txs carry a tampered signature. Those txs
 	// revert on-chain after paying for a full verification, which exercises the failure path.
 	InvalidRatio float64 `json:"invalidRatio"`
+	// Keys is the number of PQ keys registered in PQAccount (default 16). The --keys flag of
+	// precompile-init overrides it; slh-dsa supports at most 256.
+	Keys int `json:"keys"`
 }
 
 type SimulatorParams struct {

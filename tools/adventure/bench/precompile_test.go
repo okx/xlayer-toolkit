@@ -3,10 +3,7 @@ package bench
 import (
 	"bytes"
 	"encoding/hex"
-	"encoding/json"
 	"math/big"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -91,41 +88,5 @@ func TestPQAccountABIPacks(t *testing.T) {
 	}
 	if _, err := hex.DecodeString(PQAccountByteCodeBinHex); err != nil {
 		t.Fatalf("bytecode is not hex: %v", err)
-	}
-}
-
-func TestLoadPQVectorsValidatesSizes(t *testing.T) {
-	dir := t.TempDir()
-	cwd, _ := os.Getwd()
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(cwd)
-	if err := os.MkdirAll("testdata", 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	write := func(scheme string, v pqVector) {
-		file := pqVectorFile{Scheme: scheme, Vectors: []pqVectorJSON{{
-			PK: "0x" + hex.EncodeToString(v.pk), Digest: "0x" + hex.EncodeToString(v.digest), Sig: "0x" + hex.EncodeToString(v.sig),
-		}}}
-		bs, _ := json.Marshal(file)
-		if err := os.WriteFile(filepath.Join("testdata", "pq-vectors-"+scheme+".json"), bs, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	write(SchemeMLDSA, fakeVector(SchemeMLDSA))
-	if vs, err := loadPQVectors(SchemeMLDSA); err != nil || len(vs) != 1 {
-		t.Fatalf("valid ml-dsa vectors rejected: %v", err)
-	}
-
-	// SLH-DSA-sized vector filed under ml-dsa must be refused.
-	write(SchemeMLDSA, fakeVector(SchemeSLHDSA))
-	if _, err := loadPQVectors(SchemeMLDSA); err == nil {
-		t.Fatal("wrong-size vector accepted")
-	}
-	if _, err := loadPQVectors(SchemeSLHDSA); err == nil {
-		t.Fatal("missing file accepted")
 	}
 }

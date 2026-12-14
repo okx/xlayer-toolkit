@@ -36,21 +36,21 @@ func mldsaSeed(i int) []byte {
 	return seed
 }
 
-func mldsaVector(i int) (pqVectorJSON, error) {
+func mldsaVector(i int) (pqVector, error) {
 	key, err := mldsa.KeyFromSeed(mldsaSeed(i))
 	if err != nil {
-		return pqVectorJSON{}, err
+		return pqVector{}, err
 	}
 	digest := pqDigest(i)
 	sig, err := key.SignDeterministic(digest)
 	if err != nil {
-		return pqVectorJSON{}, err
+		return pqVector{}, err
 	}
 	pk := key.PublicKey()
 	if ok, err := mldsa.Verify(pk, digest, sig); err != nil || !ok {
-		return pqVectorJSON{}, fmt.Errorf("vector %d failed self-verification (%v)", i, err)
+		return pqVector{}, fmt.Errorf("vector %d failed self-verification (%v)", i, err)
 	}
-	return encodeVector(pk, digest, sig), nil
+	return pqVector{pk: pk, digest: digest, sig: sig}, nil
 }
 
 // slhdsaSeed matches the Rust tool: SK.seed=[b;16], SK.prf=[b^0x55;16], PK.seed=[b^0xaa;16].
@@ -63,21 +63,21 @@ func slhdsaSeed(i int) []byte {
 	}, nil)
 }
 
-func slhdsaVector(i int) (pqVectorJSON, error) {
+func slhdsaVector(i int) (pqVector, error) {
 	key, err := slhdsa.KeyFromSeed(slhdsaSeed(i))
 	if err != nil {
-		return pqVectorJSON{}, err
+		return pqVector{}, err
 	}
 	digest := pqDigest(i)
 	sig, err := key.SignDeterministic(digest)
 	if err != nil {
-		return pqVectorJSON{}, err
+		return pqVector{}, err
 	}
 	pk := key.PublicKey()
 	if ok, err := slhdsa.Verify(pk, digest, sig); err != nil || !ok {
-		return pqVectorJSON{}, fmt.Errorf("vector %d failed self-verification (%v)", i, err)
+		return pqVector{}, fmt.Errorf("vector %d failed self-verification (%v)", i, err)
 	}
-	return encodeVector(pk, digest, sig), nil
+	return pqVector{pk: pk, digest: digest, sig: sig}, nil
 }
 
 func encodeVector(pk, digest, sig []byte) pqVectorJSON {
@@ -88,31 +88,51 @@ func encodeVector(pk, digest, sig []byte) pqVectorJSON {
 	}
 }
 
-// GeneratePQVectors signs `count` vectors for the scheme and writes them to out
-// (default testdata/pq-vectors-<scheme>.json). Every vector is verified before it is written.
+// SignPQVectors signs `count` vectors for the scheme in-process with the xlayer-sdk Go SDK. Keys
+// and (deterministic) signatures depend only on the index, so precompile-init and precompile-bench
+// get identical vectors. Every vector is verified before it is returned.
+func SignPQVectors(scheme string, count int) ([]pqVector, error) {
+	if count <= 0 {
+		return nil, fmt.Errorf("number of keys must be positive, got %d", count)
+	}
+	sign := mldsaVector
+	switch scheme {
+	case SchemeMLDSA:
+	case SchemeSLHDSA:
+		if count > maxSLHDSAVectors {
+			return nil, fmt.Errorf("slh-dsa supports at most %d keys, got %d", maxSLHDSAVectors, count)
+		}
+		sign = slhdsaVector
+	default:
+		return nil, fmt.Errorf("unknown scheme %q", scheme)
+	}
+	vectors := make([]pqVector, count)
+	for i := range vectors {
+		var err error
+		if vectors[i], err = sign(i); err != nil {
+			return nil, err
+		}
+	}
+	return vectors, nil
+}
+
+// GeneratePQVectors exports `count` signed vectors for the scheme as JSON to out (default
+// testdata/pq-vectors-<scheme>.json), e.g. for the Rust cross-check (`make pq-verify`).
 func GeneratePQVectors(schemeFlag string, count int, out string) error {
 	scheme, err := resolveScheme(schemeFlag)
 	if err != nil {
 		return err
 	}
-	if count <= 0 {
-		return fmt.Errorf("count must be positive, got %d", count)
-	}
-	sign := mldsaVector
-	if scheme == SchemeSLHDSA {
-		if count > maxSLHDSAVectors {
-			return fmt.Errorf("slh-dsa supports at most %d vectors, got %d", maxSLHDSAVectors, count)
-		}
-		sign = slhdsaVector
+	vectors, err := SignPQVectors(scheme, count)
+	if err != nil {
+		return err
 	}
 	if out == "" {
 		out = fmt.Sprintf(pqVectorsPattern, scheme)
 	}
 	file := pqVectorFile{Scheme: scheme, Vectors: make([]pqVectorJSON, count)}
-	for i := range file.Vectors {
-		if file.Vectors[i], err = sign(i); err != nil {
-			return err
-		}
+	for i, v := range vectors {
+		file.Vectors[i] = encodeVector(v.pk, v.digest, v.sig)
 	}
 	bs, err := json.Marshal(file)
 	if err != nil {

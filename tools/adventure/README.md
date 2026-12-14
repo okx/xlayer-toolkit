@@ -91,12 +91,14 @@ adventure create-bench -f ./testdata/config.json
 # Post-quantum precompile bench (ML-DSA-65 / SLH-DSA-SHA2-128s)
 make precompile PRECOMPILE_SCHEME=ml-dsa     # or slh-dsa; PQ_KEYS=16 sets how many keys to register
 
-# Or run manually:
-make pq-vectors PRECOMPILE_SCHEME=slh-dsa    # signs vectors with the xlayer-sdk Go SDK (needs the submodule, see below)
-make pq-verify PRECOMPILE_SCHEME=slh-dsa     # optional: re-verify them with the chain's own Rust verifier
-adventure precompile-init 10ETH --scheme slh-dsa -f ./testdata/config.json
+# Or run manually (adventure signs the vectors itself with the xlayer-sdk Go SDK; needs the submodule, see below):
+adventure precompile-init 10ETH --scheme slh-dsa --keys 16 -f ./testdata/config.json
 adventure precompile-bench --scheme slh-dsa -f ./testdata/config.json
 adventure precompile-status -f ./testdata/config.json   # signatures verified on-chain, per key
+
+# Optional: export the signed vectors as JSON and re-verify them with the chain's own Rust verifier
+make pq-vectors PRECOMPILE_SCHEME=slh-dsa
+make pq-verify PRECOMPILE_SCHEME=slh-dsa
 ```
 
 **Notes:**
@@ -194,13 +196,17 @@ precompile (`0x…0100` ML-DSA-65, `0x…0101` SLH-DSA-SHA2-128s), and bumps a p
   must return 0) and aborts otherwise, so a node without the precompiles cannot produce a
   misleading TPS number. The precompiles exist only on XLayer chain ids (195 for devnet) and are on
   by default there; nothing needs enabling.
-- Vectors are signed by `adventure pq-vectors` using the xlayer-sdk Go PQC SDK (`pqc/go/mldsa`, `pqc/go/slhdsa`),
-  vendored as the git submodule `third_party/xlayer-sdk`, pinned to a commit and wired in through a
-  `replace` in `go.mod`. Initialise it once with
+- adventure signs the vectors itself, in-process, with the xlayer-sdk Go PQC SDK (`pqc/go/mldsa`,
+  `pqc/go/slhdsa`), vendored as the git submodule `third_party/xlayer-sdk`, pinned to a commit and
+  wired in through a `replace` in `go.mod`. Initialise it once with
   `git submodule update --init tools/adventure/third_party/xlayer-sdk`. To move to a newer SDK
-  commit, check it out inside the submodule and commit the new pointer. Each vector is verified
-  before it is written.
-- `make pq-verify` re-verifies the vectors with `crates/xlayer-pq-vectors` (Rust, the same
+  commit, check it out inside the submodule and commit the new pointer. Keys and signatures depend
+  only on the key index, so `precompile-init` (which registers the public keys) and
+  `precompile-bench` (which signs again) agree exactly; every vector is verified before use.
+  The number of keys comes from `--keys`, else `precompileParams.keys`, else 16 (`PQ_KEYS` in
+  the Makefile); slh-dsa supports at most 256.
+- `adventure pq-vectors` exports the same vectors as `testdata/pq-vectors-<scheme>.json`.
+- `make pq-verify` re-verifies the exported vectors with `crates/xlayer-pq-vectors` (Rust, the same
   `libcrux-ml-dsa` / `slh-dsa` pins as the chain). Both schemes pass this cross-check, and the Go and Rust tools derive identical keys
   (ML-DSA signatures are byte-identical too, since both sign deterministically).
 - One signed digest is reused per key, with no replay protection, so every tx pays for a full

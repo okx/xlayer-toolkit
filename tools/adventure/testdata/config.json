@@ -16,7 +16,8 @@
   "tokenTransfer": "0x8464135c8F25Da09e49BC8782676a84730C318bC",
   "precompileParams": {
     "scheme": "ml-dsa",
-    "invalidRatio": 0
+    "invalidRatio": 0,
+    "keys": 16
   },
   "simulatorParams": {
     "simulatorConfig": {

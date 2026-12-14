@@ -86,28 +86,58 @@ func TestGeneratePQVectorsSLHDSAMatchesXLayerRustToolKeys(t *testing.T) {
 	}
 }
 
-func TestGeneratePQVectorsFeedsLoadPQVectors(t *testing.T) {
-	dir := t.TempDir()
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "testdata"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(cwd) })
-	if err := GeneratePQVectors(SchemeSLHDSA, 2, ""); err != nil {
-		t.Fatal(err)
-	}
-	vectors, err := loadPQVectors(SchemeSLHDSA)
-	if err != nil || len(vectors) != 2 {
-		t.Fatalf("loadPQVectors: %d vectors, err=%v", len(vectors), err)
+func TestSignPQVectorsIsRepeatableAndMatchesPrecompileSizes(t *testing.T) {
+	for _, scheme := range []string{SchemeMLDSA, SchemeSLHDSA} {
+		first, err := SignPQVectors(scheme, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := SignPQVectors(scheme, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sizes := pqSchemeSizes[scheme]
+		for i := range first {
+			v := first[i]
+			if len(v.pk) != sizes.pk || len(v.sig) != sizes.sig || len(v.digest) != 32 {
+				t.Errorf("%s vector %d has sizes pk=%d sig=%d digest=%d", scheme, i, len(v.pk), len(v.sig), len(v.digest))
+			}
+			// precompile-init registers these keys and precompile-bench signs again, so the two
+			// runs must agree exactly.
+			if !bytes.Equal(v.pk, second[i].pk) || !bytes.Equal(v.sig, second[i].sig) || !bytes.Equal(v.digest, second[i].digest) {
+				t.Errorf("%s vector %d differs between runs", scheme, i)
+			}
+		}
 	}
 }
 
+func TestSignPQVectorsRejectsBadCounts(t *testing.T) {
+	for name, call := range map[string]func() error{
+		"zero":             func() error { _, err := SignPQVectors(SchemeMLDSA, 0); return err },
+		"negative":         func() error { _, err := SignPQVectors(SchemeSLHDSA, -1); return err },
+		"too many slh-dsa": func() error { _, err := SignPQVectors(SchemeSLHDSA, maxSLHDSAVectors+1); return err },
+		"unknown scheme":   func() error { _, err := SignPQVectors("rsa", 1); return err },
+	} {
+		if err := call(); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+func TestGeneratePQVectorsExportsTheSameVectorsAsSignPQVectors(t *testing.T) {
+	_, file := generate(t, SchemeSLHDSA, 2)
+	signed, err := SignPQVectors(SchemeSLHDSA, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, raw := range file.Vectors {
+		pk, _ := decodeHex(raw.PK)
+		sig, _ := decodeHex(raw.Sig)
+		if !bytes.Equal(pk, signed[i].pk) || !bytes.Equal(sig, signed[i].sig) {
+			t.Errorf("exported vector %d differs from the in-process one", i)
+		}
+	}
+}
 func TestGeneratePQVectorsRejectsBadInput(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "v.json")
 	for name, call := range map[string]func() error{

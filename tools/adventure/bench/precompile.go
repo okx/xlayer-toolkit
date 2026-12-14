@@ -26,8 +26,8 @@ import (
 //
 // Every bench tx is an ordinary EOA tx to the PQAccount contract (simulator/src/PQAccount.sol),
 // which verifies a pre-signed ML-DSA-65 / SLH-DSA-SHA2-128s signature through the XLayer precompile
-// and bumps a counter. Signatures come from testdata/pq-vectors-<scheme>.json, produced by
-// `adventure pq-vectors` (`make pq-vectors`, see pqvectors.go), so the bench itself only replays them.
+// and bumps a counter. The adventure tool signs the vectors itself, in-process, with the xlayer-sdk
+// Go PQC SDK (see pqvectors.go); `adventure pq-vectors` can export them as JSON.
 
 const (
 	// SchemeMLDSA selects the ML-DSA-65 precompile.
@@ -37,6 +37,9 @@ const (
 
 	pqAccountArtifacts = "testdata/artifacts/pqaccount.json"
 	pqVectorsPattern   = "testdata/pq-vectors-%s.json"
+	// defaultPQKeys is the number of PQ keys registered when neither --keys nor
+	// precompileParams.keys is set.
+	defaultPQKeys = 16
 )
 
 var (
@@ -114,45 +117,6 @@ func decodeHex(s string) ([]byte, error) {
 	return hex.DecodeString(strings.TrimPrefix(s, "0x"))
 }
 
-// loadPQVectors reads and size-checks the vectors for a scheme.
-func loadPQVectors(scheme string) ([]pqVector, error) {
-	path := fmt.Sprintf(pqVectorsPattern, scheme)
-	bs, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("cannot read %s (generate it with `make pq-vectors PRECOMPILE_SCHEME=%s`): %w", path, scheme, err)
-	}
-	var file pqVectorFile
-	if err := json.Unmarshal(bs, &file); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
-	}
-	if file.Scheme != scheme {
-		return nil, fmt.Errorf("%s holds %q vectors, expected %q", path, file.Scheme, scheme)
-	}
-	if len(file.Vectors) == 0 {
-		return nil, fmt.Errorf("%s has no vectors", path)
-	}
-	sizes := pqSchemeSizes[scheme]
-	vectors := make([]pqVector, len(file.Vectors))
-	for i, raw := range file.Vectors {
-		var v pqVector
-		var errs [3]error
-		v.pk, errs[0] = decodeHex(raw.PK)
-		v.digest, errs[1] = decodeHex(raw.Digest)
-		v.sig, errs[2] = decodeHex(raw.Sig)
-		for _, e := range errs {
-			if e != nil {
-				return nil, fmt.Errorf("%s vector %d: %w", path, i, e)
-			}
-		}
-		if len(v.pk) != sizes.pk || len(v.sig) != sizes.sig || len(v.digest) != 32 {
-			return nil, fmt.Errorf("%s vector %d has wrong sizes: pk=%d sig=%d digest=%d (want %d/%d/32)",
-				path, i, len(v.pk), len(v.sig), len(v.digest), sizes.pk, sizes.sig)
-		}
-		vectors[i] = v
-	}
-	return vectors, nil
-}
-
 // tamper returns a copy of v whose signature no longer verifies.
 func tamper(v pqVector) pqVector {
 	sig := append([]byte(nil), v.sig...)
@@ -224,7 +188,7 @@ func waitReceipt(ec *ethclient.Client, hash ethcmn.Hash) error {
 
 // PrecompileInit checks the precompile, funds the bench accounts, deploys PQAccount and registers
 // one PQ public key per vector.
-func PrecompileInit(amountStr, configPath, schemeFlag string) error {
+func PrecompileInit(amountStr, configPath, schemeFlag string, keysFlag int) error {
 	if err := loadConfig(configPath); err != nil {
 		return err
 	}
@@ -232,7 +196,14 @@ func PrecompileInit(amountStr, configPath, schemeFlag string) error {
 	if err != nil {
 		return err
 	}
-	vectors, err := loadPQVectors(scheme)
+	keys := keysFlag
+	if keys == 0 {
+		keys = utils.TransferCfg.PrecompileParams.Keys
+	}
+	if keys == 0 {
+		keys = defaultPQKeys
+	}
+	vectors, err := SignPQVectors(scheme, keys)
 	if err != nil {
 		return err
 	}
@@ -361,12 +332,9 @@ func PrecompileBench(configPath, schemeFlag string) error {
 	if art.Scheme != scheme {
 		return fmt.Errorf("PQAccount was initialised for %q but the bench asked for %q: re-run precompile-init", art.Scheme, scheme)
 	}
-	vectors, err := loadPQVectors(scheme)
+	vectors, err := SignPQVectors(scheme, art.Keys)
 	if err != nil {
 		return err
-	}
-	if len(vectors) != art.Keys {
-		return fmt.Errorf("vector file has %d keys but %d were registered: re-run precompile-init", len(vectors), art.Keys)
 	}
 	pqABI, err := abi.JSON(strings.NewReader(PQAccountABI))
 	if err != nil {
