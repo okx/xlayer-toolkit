@@ -21,6 +21,7 @@ type TransferConfig struct {
 	GasPriceGwei          float64         `json:"gasPriceGwei"`
 	SaveTxHashes          bool            `json:"saveTxHashes"`
 	SimulatorParams       SimulatorParams `json:"simulatorParams"`
+	PrecompileParams      PQParams        `json:"precompileParams"`
 
 	// Gasless benchmark targets (see bench/gasless.go). Mirror the TOKEN_APPROVE / APPROVE_SPENDER /
 	// TOKEN_TRANSFER env vars in scripts/gasless/test.js. For the local devnet (chain id 195) these
@@ -31,6 +32,16 @@ type TransferConfig struct {
 	TokenTransfer  string `json:"tokenTransfer"`  // ERC20 whose transfer(...) is gasless
 
 	BenchmarkAccounts []string // benchmark accounts for stress testing (both senders and receivers)
+}
+
+// PQParams configures the post-quantum signature precompile bench (see bench/precompile.go).
+type PQParams struct {
+	// Scheme selects the precompile: "ml-dsa" (ML-DSA-65) or "slh-dsa" (SLH-DSA-SHA2-128s).
+	// The --scheme flag overrides it.
+	Scheme string `json:"scheme"`
+	// InvalidRatio is the fraction [0,1] of keys whose txs carry a tampered signature. Those txs
+	// revert on-chain after paying for a full verification, which exercises the failure path.
+	InvalidRatio float64 `json:"invalidRatio"`
 }
 
 type SimulatorParams struct {

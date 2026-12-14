@@ -1,0 +1,16 @@
+[package]
+name = "xlayer-pq-vectors"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.85"
+license.workspace = true
+description = "Generates ML-DSA-65 / SLH-DSA-SHA2-128s verification vectors for the adventure precompile bench"
+publish = false
+
+[dependencies]
+# Same crates and pins as the precompiles in okx/optimism (rust/alloy-op-evm), so vectors are
+# produced by the exact verifier code the chain runs.
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
+slh-dsa = { version = "=0.2.0-rc.5" }
+hex.workspace = true
+serde_json = "1"

@@ -1,4 +1,4 @@
-.PHONY: build lint erc20 uni gasless hybrid native io fib create
+.PHONY: build lint erc20 uni gasless hybrid native io fib create pq-vectors precompile
 
 # Configuration variables
 CONFIG_FILE := ./testdata/config.json
@@ -7,6 +7,10 @@ INIT_AMOUNT := 10000ETH
 UNI_INIT_AMOUNT ?= 1ETH
 # Gasless bench scenario: approve | transfer (override: make gasless GASLESS_SCENARIO=approve)
 GASLESS_SCENARIO := transfer
+# Post-quantum precompile bench: ml-dsa (ML-DSA-65) | slh-dsa (SLH-DSA-SHA2-128s), and how many
+# PQ keys to register (accounts are spread round-robin over them).
+PRECOMPILE_SCHEME ?= ml-dsa
+PQ_KEYS ?= 16
 
 # Lint the code using golangci-lint
 lint:
@@ -96,3 +100,17 @@ create: build
 	@sleep 10
 	@adventure create-bench -f $(CONFIG_FILE)
 	@echo "✅ create contract test completed!"
+
+# Generate signed ML-DSA-65 / SLH-DSA vectors with the same crates the chain's precompiles use.
+pq-vectors:
+	@echo "🔑 Generating $(PQ_KEYS) $(PRECOMPILE_SCHEME) vectors..."
+	@cargo build --release -p xlayer-pq-vectors --manifest-path ../../Cargo.toml
+	@../../target/release/xlayer-pq-vectors $(PRECOMPILE_SCHEME) $(PQ_KEYS) testdata/pq-vectors-$(PRECOMPILE_SCHEME).json
+
+# ML-DSA / SLH-DSA precompile stress test through the PQAccount contract (init + bench)
+precompile: build pq-vectors
+	@echo "🚀 Starting $(PRECOMPILE_SCHEME) precompile test..."
+	@adventure precompile-init $(INIT_AMOUNT) --scheme $(PRECOMPILE_SCHEME) -f $(CONFIG_FILE)
+	@sleep 10
+	@adventure precompile-bench --scheme $(PRECOMPILE_SCHEME) -f $(CONFIG_FILE)
+	@echo "✅ Precompile test completed!"

@@ -29,6 +29,7 @@ var (
 	gaslessScenario string
 	routerAddr      string
 	tokenAddr       string
+	schemeFlag      string
 )
 
 func main() {
@@ -53,6 +54,9 @@ func main() {
 		IOBenchCmd(),
 		FibBenchCmd(),
 		CreateBenchCmd(),
+		precompileInitCmd(),
+		precompileBenchCmd(),
+		precompileStatusCmd(),
 	)
 
 	if err := rootCmd.Execute(); err != nil {
@@ -466,5 +470,74 @@ Example:
 
 	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
 
+	return cmd
+}
+
+func precompileInitCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "precompile-init <amount>",
+		Short: "Prepare the ML-DSA / SLH-DSA precompile benchmark",
+		Long: `Check the PQ precompile is live, fund the bench accounts, deploy PQAccount and register keys.
+Needs testdata/pq-vectors-<scheme>.json (make pq-vectors).
+
+Example:
+  adventure precompile-init 10ETH --scheme ml-dsa -f ./testdata/config.json`,
+		Args: cobra.ExactArgs(1),
+		Run: func(cmd *cobra.Command, args []string) {
+			if configPath == "" {
+				fmt.Println("Error: Config file (-f) is required")
+				os.Exit(1)
+			}
+			if err := bench.PrecompileInit(args[0], configPath, schemeFlag); err != nil {
+				fmt.Printf("precompile initialization failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVar(&schemeFlag, "scheme", "", "Signature scheme: ml-dsa or slh-dsa (default: precompileParams.scheme)")
+	return cmd
+}
+
+func precompileBenchCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "precompile-bench",
+		Short: "Stress test the ML-DSA / SLH-DSA precompile through the PQAccount contract",
+		Long: `Send PQAccount verification txs, each verifying a post-quantum signature via the precompile.
+
+Example:
+  adventure precompile-bench --scheme slh-dsa -f ./testdata/config.json`,
+		Run: func(cmd *cobra.Command, args []string) {
+			if configPath == "" {
+				fmt.Println("Error: Config file (-f) is required")
+				os.Exit(1)
+			}
+			if err := bench.PrecompileBench(configPath, schemeFlag); err != nil {
+				fmt.Printf("precompile benchmark failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVar(&schemeFlag, "scheme", "", "Signature scheme: ml-dsa or slh-dsa (default: precompileParams.scheme)")
+	return cmd
+}
+
+func precompileStatusCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "precompile-status",
+		Short: "Show how many PQ signatures PQAccount has verified on-chain",
+		Run: func(cmd *cobra.Command, args []string) {
+			if configPath == "" {
+				fmt.Println("Error: Config file (-f) is required")
+				os.Exit(1)
+			}
+			if err := bench.PrecompileStatus(configPath); err != nil {
+				fmt.Printf("precompile status failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
 	return cmd
 }

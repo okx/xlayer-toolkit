@@ -87,6 +87,15 @@ adventure native-init 10ETH -f ./testdata/config.json
 adventure create-bench -f ./testdata/config.json
 
 
+
+# Post-quantum precompile bench (ML-DSA-65 / SLH-DSA-SHA2-128s)
+make precompile PRECOMPILE_SCHEME=ml-dsa     # or slh-dsa; PQ_KEYS=16 sets how many keys to register
+
+# Or run manually:
+make pq-vectors PRECOMPILE_SCHEME=slh-dsa    # signs vectors with the same crates the chain uses
+adventure precompile-init 10ETH --scheme slh-dsa -f ./testdata/config.json
+adventure precompile-bench --scheme slh-dsa -f ./testdata/config.json
+adventure precompile-status -f ./testdata/config.json   # signatures verified on-chain, per key
 ```
 
 **Notes:**
@@ -173,3 +182,25 @@ These parameters are passed to the on-chain simulator contract to shape each tra
 - **delete_storage**: Number of storage slot deletions per tx
 - **create_storage**: Number of new storage slots written per tx
 - **fib**: Fibonacci iteration count — controls CPU/compute load per tx (used by `fib-bench`)
+
+## 🔐 Post-quantum precompile bench
+
+Every tx is an ordinary EOA tx to `PQAccount` (`simulator/src/PQAccount.sol`), a minimal AA-style
+verifier: it looks up the registered PQ public key, verifies a signature through the XLayer
+precompile (`0x…0100` ML-DSA-65, `0x…0101` SLH-DSA-SHA2-128s), and bumps a per-key counter.
+
+- `precompile-init` first calls each precompile directly (valid signature must return 1, tampered
+  must return 0) and aborts otherwise, so a node without the precompiles cannot produce a
+  misleading TPS number. The precompiles exist only on XLayer chain ids (195 for devnet) and are on
+  by default there; nothing needs enabling.
+- Vectors come from `crates/xlayer-pq-vectors` (Rust, same `libcrux-ml-dsa` / `slh-dsa` pins as the
+  chain), which self-verifies each one. The bench itself has no PQ crypto.
+- One signed digest is reused per key, with no replay protection, so every tx pays for a full
+  verification. Accounts are spread round-robin over the registered keys.
+- `precompileParams.invalidRatio` (0..1) makes that fraction of keys send a tampered signature; those
+  txs revert after paying for verification.
+- Measured per tx on the real precompiles (gas incl. 21k base, calldata, key `SLOAD`s and the
+  counter): ML-DSA-65 ≈ 245k gas / 3.5 KB calldata, SLH-DSA ≈ 336k gas / 8 KB calldata. The
+  verification itself is only 9k (ML-DSA) / 30k (SLH-DSA) of that, so expect calldata, key loads and
+  block gas limit, not verification CPU, to bound TPS in `direct`-sized blocks.
+- Changing `PQAccount.sol` requires regenerating `bench/pq_account.go` (command in its header).
