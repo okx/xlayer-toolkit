@@ -11,6 +11,7 @@ import (
 	"log"
 	"math/big"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -297,6 +298,9 @@ func PrecompileInit(amountStr, configPath, schemeFlag string, keysFlag int) erro
 		return fmt.Errorf("estimate %s gas (a valid vector must verify): %w", executeMethod(scheme), err)
 	}
 	art := pqArtifact{PQAccount: pq.Hex(), Scheme: scheme, Keys: len(vectors), GasLimit: execGas * 12 / 10}
+	if err := os.MkdirAll(filepath.Dir(pqAccountArtifacts), 0o755); err != nil {
+		return fmt.Errorf("create artifact dir: %w", err)
+	}
 	if err := utils.WriteJSONToFile(art, pqAccountArtifacts); err != nil {
 		return fmt.Errorf("write artifact: %w", err)
 	}
