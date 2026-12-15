@@ -8,6 +8,22 @@ summary container function:
 3. start  reth
 4. start replayor
 
+# First-time setup (required)
+
+JWT secrets are never committed to this repository. Before the first run, generate one:
+
+```
+make jwt-secret    # generates ./jwt.txt (gitignored)
+# or, to also create ./secret/jwt:
+make initialize
+```
+
+Then set `ENGINE_API_SECRET` in `replayor.env` (from `replayor.env.example`) or
+`replayor.docker.env` (from `replayor.docker.env.example`) to the value inside
+`./jwt.txt` — it must match the JWT secret used by the execution client (reth/geth).
+Without `ENGINE_API_SECRET`, `replayor.sh` exits with an explicit error instead of
+falling back to a built-in secret.
+
 # init node(optional)
 ```
 cp reth.docker.env.example reth.docker.env

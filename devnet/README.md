@@ -47,6 +47,12 @@ SKIP_OP_RETH_BUILD=true
 
 > Important: `init.sh` should only be run once during initial setup. Re-run only if you need to rebuild Docker images after code changes.
 
+> **JWT secrets are never committed.** The engine-API JWT secret files
+> (`config-op/jwt.txt` and `l1-geth/execution/jwtsecret`) are gitignored and are
+> generated automatically on first run by `./init.sh`, `./init-parallel.sh` and
+> `./1-start-l1.sh` (via `scripts/generate-jwt-secrets.sh`, idempotent — existing
+> secrets are never overwritten).
+
 ### Code Updates and Image Rebuilding (Optional)
 If you've updated the Optimism codebase and need to rebuild Docker images:
 

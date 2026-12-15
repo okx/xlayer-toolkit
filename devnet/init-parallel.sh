@@ -49,6 +49,9 @@ PWD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 source .env
 
+# Ensure local JWT secrets exist (gitignored, generated at runtime — never committed)
+"$PWD_DIR/scripts/generate-jwt-secrets.sh"
+
 VERBOSE=false
 if [ "$1" = "-v" ]; then
   VERBOSE=true

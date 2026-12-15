@@ -10,8 +10,22 @@ run:
 	docker compose logs -f replayor
 
 initialize:
-	mkdir secret
+	mkdir -p secret
 	openssl rand -hex 32 > secret/jwt
+	$(MAKE) jwt-secret
+.PHONY: initialize
+
+# Generate ./jwt.txt (execution-client JWT secret) if it does not exist yet.
+# The file is gitignored — never commit it or embed its value in tracked files.
+# An existing secret is never overwritten.
+jwt-secret:
+	@if [ -s jwt.txt ]; then \
+		echo "jwt.txt already exists — keeping existing secret"; \
+	else \
+		openssl rand -hex 32 > jwt.txt; \
+		echo "Generated jwt.txt"; \
+	fi
+.PHONY: jwt-secret
 
 build:
 	go build ./cmd/replayor/main.go

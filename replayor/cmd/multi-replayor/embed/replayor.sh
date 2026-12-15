@@ -18,7 +18,6 @@ fi
 
 # Set default values if not provided in .env
 REPLAYOR_BINARY="${REPLAYOR_BINARY:-replayor}"
-ENGINE_API_SECRET="${ENGINE_API_SECRET:-0c00f14247582fcd3c837311148cda1f56e7c2caa42fb1ba8a3cc7843603846e}"
 ENGINE_API_URL="${ENGINE_API_URL:-http://127.0.0.1:8553}"
 EXECUTION_URL="${EXECUTION_URL:-http://127.0.0.1:9123}"
 SOURCE_NODE_URL="${SOURCE_NODE_URL:-http://127.0.0.1:8123}"
@@ -27,6 +26,16 @@ ROLLUP_CONFIG_PATH="${ROLLUP_CONFIG_PATH:-./rollup.json}"
 DISK_PATH="${DISK_PATH:-./result}"
 STORAGE_TYPE="${STORAGE_TYPE:-disk}"
 BLOCK_COUNT="${BLOCK_COUNT:-1}"
+
+# Engine API JWT secret is required: there is deliberately no built-in default,
+# so a hardcoded secret never ships with the repository.
+if [ -z "${ENGINE_API_SECRET:-}" ]; then
+    echo "ERROR: ENGINE_API_SECRET is not set. Refusing to start without it." >&2
+    echo "Generate a secret with 'openssl rand -hex 32' (or 'make jwt-secret'), then set" >&2
+    echo "ENGINE_API_SECRET in $ENV_FILE or in the environment. It must match the JWT" >&2
+    echo "secret used by your execution client (e.g. the value in ./jwt.txt)." >&2
+    exit 1
+fi
 
 echo "Starting Replayor in $(pwd)"
 echo "$CONTINUOUS_MODE"

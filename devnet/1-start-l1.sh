@@ -4,6 +4,11 @@ set -a
 source .env
 set +a
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Ensure local JWT secrets exist (gitignored, generated at runtime — never committed)
+"$SCRIPT_DIR/scripts/generate-jwt-secrets.sh"
+
 # .env's COMPOSE_FILE references docker-compose.cluster.yml, which is only
 # generated later by 3-op-init.sh. This is the first script in the pipeline
 # to call `docker compose`, so generate it now if it doesn't exist yet —
