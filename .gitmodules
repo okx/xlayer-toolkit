@@ -1,3 +1,3 @@
 [submodule "tools/adventure/third_party/xlayer-sdk"]
 	path = tools/adventure/third_party/xlayer-sdk
-	url = git@gitlab.okg.com:github/xlayer-sdk.git
+	url = https://github.com/okx/xlayer-sdk.git
