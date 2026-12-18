@@ -32,7 +32,7 @@ def heads(url):
 
 def command(*args):
     try:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=10)
+        p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10)
         return dict(exitCode=p.returncode, stdout=p.stdout, stderr=p.stderr)
     except (OSError, subprocess.TimeoutExpired) as error:
         return {'error': str(error)}
@@ -72,7 +72,7 @@ def main():
              images=command('docker', 'inspect', '--format', '{{.Name}} image={{.Image}} restarts={{.RestartCount}}', 'op-reth-seq', 'op-reth-rpc'),
              flashblockOffset=command('docker', 'exec', 'op-reth-seq', 'printenv', 'FLASHBLOCK_SEND_OFFSET_MS'))
         child = subprocess.Popen([str(Path(args.binary).resolve()), 'stability-bench', '-f', str(Path(args.config).resolve()), '--output', str(out)],
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
         stopping = threading.Event()
 
         def stop(_signal=None, _frame=None):

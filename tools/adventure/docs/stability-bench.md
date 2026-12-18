@@ -4,6 +4,8 @@
 
 ## Prepare the existing devnet
 
+Use Python 3.6 or newer for the supervisor. No additional Python packages are required.
+
 Use chain 195 and the same account file used for the earlier benchmarks. Stop other traffic generators. Keep the sequencer, RPC replica, op-node, L1, and batcher running. Preserve the tested `FLASHBLOCK_SEND_OFFSET_MS=-100` override.
 
 The command reuses the deployed contracts. It does not build node images, deploy contracts, or reset chain data. Do not run `make run` to start this test.

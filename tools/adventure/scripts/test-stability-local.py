@@ -30,7 +30,7 @@ def rpc(method, params):
     return result['result']
 
 def run(*command):
-    p = subprocess.run([binary, *command], cwd=work, capture_output=True, text=True, timeout=120)
+    p = subprocess.run([binary, *command], cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
     if p.returncode:
         raise RuntimeError(p.stdout + p.stderr)
     return p.stdout + p.stderr
@@ -59,7 +59,7 @@ with (work / 'anvil.log').open('w') as node_log:
         run('pq-vectors', '--scheme', 'ml-dsa', '--count', '1', '--out', 'vectors.json')
         vector = json.loads((work / 'vectors.json').read_text())['vectors'][0]
         raw = vector['pk'] + vector['sig'][2:] + vector['digest'][2:]
-        expected = subprocess.check_output(['cast', 'keccak', raw], text=True).strip()[2:]
+        expected = subprocess.check_output(['cast', 'keccak', raw], universal_newlines=True).strip()[2:]
         code = '0x365f5f37365f207f' + expected + '145f5260205ff3'
         rpc('anvil_setCode', ['0x786c617965720000000000000000000000000100', code])
         erc = run('erc20-init', '1ETH', '-f', 'config.json')
@@ -71,7 +71,7 @@ with (work / 'anvil.log').open('w') as node_log:
                                    initialTPS=20, maxTPS=100, windowBlocks=5, minBalance='0.01ETH', refillBalance='0.1ETH', drainTimeoutSeconds=20)
         (work / 'config.json').write_text(json.dumps(config))
         pk = (work / 'testdata/accounts/accounts-10.txt').read_text().splitlines()[0]
-        sender = subprocess.check_output(['cast', 'wallet', 'address', '--private-key', pk], text=True).strip()
+        sender = subprocess.check_output(['cast', 'wallet', 'address', '--private-key', pk], universal_newlines=True).strip()
         rpc('anvil_setBalance', [sender, hex(3 * 10**15)])
         for session in range(2):
             with (work / f'bench-{session}.log').open('w') as log:
