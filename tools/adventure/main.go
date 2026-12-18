@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -43,6 +46,7 @@ func main() {
 	}
 
 	rootCmd.AddCommand(
+		stabilityBenchCmd(),
 		erc20InitCmd(),
 		erc20BenchCmd(),
 		uniInitCmd(),
@@ -567,5 +571,24 @@ func precompileStatusCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	return cmd
+}
+
+func stabilityBenchCmd() *cobra.Command {
+	var config, output string
+	cmd := &cobra.Command{
+		Use:   "stability-bench",
+		Short: "Run ERC20, AMM and ML-DSA-65 mixed traffic until manually stopped",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return bench.StabilityBench(ctx, config, output)
+		},
+	}
+	cmd.Flags().StringVarP(&config, "config-file", "f", "", "Benchmark JSON including stability settings")
+	cmd.Flags().StringVar(&output, "output", "", "Directory for rotated JSONL metrics")
+	_ = cmd.MarkFlagRequired("config-file")
+	_ = cmd.MarkFlagRequired("output")
 	return cmd
 }

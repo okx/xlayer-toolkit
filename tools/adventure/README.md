@@ -223,3 +223,7 @@ precompile (`0x…0100` ML-DSA-65, `0x…0101` SLH-DSA-SHA2-128s), and bumps a p
   Fresh artifacts identify `format=pubkey-calldata-v1`; `precompile-bench` and `precompile-status`
   both use that deployment. No node image rebuild or devnet reset is needed.
 - Changing `PQAccount.sol` requires regenerating `bench/pq_account.go` (command in its header).
+
+### Continuous mixed stability test
+
+Run `adventure stability-bench` to mix ERC20, Uniswap v4, and ML-DSA-65 calldata transactions until manually stopped. The controller targets 50% block gas utilization over 30 blocks. See [the stability runbook](docs/stability-bench.md) for the existing RC deployments, configuration generation, bounded monitoring logs, native refill, shutdown, and restart procedures.

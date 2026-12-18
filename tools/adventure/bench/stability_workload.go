@@ -1,0 +1,214 @@
+package bench
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"fmt"
+	"math/big"
+	"math/rand"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/okx/adventure/utils"
+)
+
+const (
+	stabilityERC20 = iota
+	stabilityAMM
+	stabilityPQ
+	stabilityRefill
+)
+
+var stabilityNames = [4]string{"erc20", "amm", "ml-dsa-65", "refill"}
+
+type stabilityAccount struct {
+	key          *ecdsa.PrivateKey
+	address      common.Address
+	nonce        uint64
+	busy         bool
+	tokenBalance *big.Int
+	balance      *big.Int
+}
+type stabilityTemplate struct {
+	to       common.Address
+	data     []byte
+	value    *big.Int
+	gas      uint64
+	kind     int
+	receiver *stabilityAccount
+}
+type stabilityWorkload struct {
+	poolID              common.Hash
+	cfg                 StabilityConfig
+	accounts            []*stabilityAccount
+	treasury            *stabilityAccount
+	erc20ABI, routerABI abi.ABI
+	pq                  []stabilityTemplate
+	rng                 *rand.Rand
+	sqrtPrice           *big.Int
+}
+
+func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils.TransferConfig, s StabilityConfig) (*stabilityWorkload, error) {
+	// Unlike legacy loadConfig, never silently generate new accounts during a soak restart.
+	raw, err := os.ReadFile(fmt.Sprintf("testdata/accounts/accounts-%d.txt", base.Accounts))
+	if err != nil {
+		return nil, err
+	}
+	entries := strings.Fields(string(raw))
+	start, end := 0, len(entries)
+	if len(entries) != base.Accounts {
+		return nil, fmt.Errorf("account file contains %d entries, expected %d", len(entries), base.Accounts)
+	}
+	if base.AccountOffset != "" {
+		parts := strings.Split(base.AccountOffset, ":")
+		if len(parts) != 2 {
+			return nil, fmt.Errorf("accountOffset must be start:end")
+		}
+		start, err = strconv.Atoi(parts[0])
+		if err != nil {
+			return nil, fmt.Errorf("invalid accountOffset start")
+		}
+		end, err = strconv.Atoi(parts[1])
+		if err != nil || start < 0 || end > len(entries) || start >= end {
+			return nil, fmt.Errorf("invalid accountOffset range")
+		}
+	}
+
+	w := &stabilityWorkload{cfg: s, rng: rand.New(rand.NewSource(s.Seed)), sqrtPrice: new(big.Int).Lsh(big.NewInt(1), 96)}
+	seen := map[common.Address]bool{}
+	for i, k := range entries[start:end] {
+		a, err := newStabilityAccount(k)
+		if err != nil {
+			return nil, fmt.Errorf("invalid signing key at account %d", i)
+		}
+		if seen[a.address] {
+			return nil, fmt.Errorf("duplicate benchmark account")
+		}
+		seen[a.address] = true
+		w.accounts = append(w.accounts, a)
+	}
+	if len(w.accounts) < 2 {
+		return nil, fmt.Errorf("at least two benchmark accounts are required")
+	}
+	w.treasury, err = newStabilityAccount(base.SenderPrivateKey)
+	if err != nil {
+		return nil, fmt.Errorf("senderPrivateKey must be a funded refill account")
+	}
+	if seen[w.treasury.address] {
+		return nil, fmt.Errorf("refill account must not be a benchmark sender")
+	}
+	_, managerABI, err := loadUniArtifact("PoolManager")
+	if err != nil {
+		return nil, err
+	}
+	w.poolID, err = uniPoolID(managerABI, newUniPoolKey(common.HexToAddress(s.Token)))
+	if err != nil {
+		return nil, err
+	}
+	w.erc20ABI, err = abi.JSON(strings.NewReader(ERC20ABI))
+	if err != nil {
+		return nil, err
+	}
+	_, w.routerABI, err = loadUniArtifact("PoolSwapTest")
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range []string{s.ERC20, s.Token, s.Router, s.Manager} {
+		code, err := ec.CodeAt(ctx, common.HexToAddress(a), nil)
+		if err != nil {
+			return nil, err
+		}
+		if len(code) == 0 {
+			return nil, fmt.Errorf("no contract code at %s", a)
+		}
+	}
+	// PoolSwapTest must point to the manager whose Swap events we validate.
+	managerCall := crypto.Keccak256([]byte("manager()"))[:4]
+	router := common.HexToAddress(s.Router)
+	managerOut, err := ec.CallContract(ctx, ethereum.CallMsg{To: &router, Data: managerCall}, nil)
+	if err != nil || len(managerOut) != 32 || common.BytesToAddress(managerOut) != common.HexToAddress(s.Manager) {
+		return nil, fmt.Errorf("router manager does not match stability.manager")
+	}
+	art, err := loadPQArtifact()
+	if err != nil {
+		return nil, err
+	}
+	if art.Scheme != SchemeMLDSA || art.Keys < 1 || art.Keys > 256 {
+		return nil, fmt.Errorf("ML-DSA-65 calldata artifact with 1..256 keys required")
+	}
+	vectors, err := SignPQVectors(SchemeMLDSA, art.Keys)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := abi.JSON(strings.NewReader(PQAccountABI))
+	if err != nil {
+		return nil, err
+	}
+	pqAddress := common.HexToAddress(art.PQAccount)
+	for id, v := range vectors {
+		query, _ := parsed.Pack("pubkeyHashes", big.NewInt(int64(id)))
+		out, err := ec.CallContract(ctx, ethereum.CallMsg{To: &pqAddress, Data: query}, nil)
+		if err != nil || common.BytesToHash(out) != crypto.Keccak256Hash(v.pk) {
+			return nil, fmt.Errorf("PQ key %d does not match deployed account", id)
+		}
+		data, err := packExecute(parsed, SchemeMLDSA, id, v)
+		if err != nil {
+			return nil, err
+		}
+		w.pq = append(w.pq, stabilityTemplate{to: pqAddress, data: data, value: new(big.Int), gas: art.GasLimit, kind: stabilityPQ})
+	}
+	return w, nil
+}
+func newStabilityAccount(raw string) (*stabilityAccount, error) {
+	k, err := crypto.HexToECDSA(strings.TrimPrefix(raw, "0x"))
+	if err != nil {
+		return nil, err
+	}
+	return &stabilityAccount{key: k, address: crypto.PubkeyToAddress(k.PublicKey), tokenBalance: new(big.Int), balance: new(big.Int)}, nil
+}
+func (w *stabilityWorkload) chooseKind() int {
+	total := w.cfg.Weights[0] + w.cfg.Weights[1] + w.cfg.Weights[2]
+	n := w.rng.Intn(total)
+	for i, v := range w.cfg.Weights {
+		if n < v {
+			return i
+		}
+		n -= v
+	}
+	panic("unreachable weight")
+}
+func (w *stabilityWorkload) template(a *stabilityAccount, index, kind int) (stabilityTemplate, error) {
+	t := stabilityTemplate{value: new(big.Int), kind: kind}
+	switch kind {
+	case stabilityERC20:
+		t.to = common.HexToAddress(w.cfg.ERC20)
+		t.gas = 100000
+		t.receiver = w.accounts[(index+1)%len(w.accounts)]
+		var err error
+		t.data, err = w.erc20ABI.Pack("transfer", t.receiver.address, big.NewInt(1))
+		return t, err
+	case stabilityAMM:
+		t.to = common.HexToAddress(w.cfg.Router)
+		t.gas = uniSwapGasLimit
+		// Trade back toward the initial 1:1 price. Bound execution inside initialized liquidity.
+		zeroForOne := w.sqrtPrice.Cmp(new(big.Int).Lsh(big.NewInt(1), 96)) >= 0
+		limit := mustBigInt("81233731461783161732293370114") // tick +500
+		if zeroForOne {
+			limit = mustBigInt("77272108795590369356373805296")
+			t.value = big.NewInt(uniSwapAmount)
+		} // tick -500
+		params := uniSwapParams{ZeroForOne: zeroForOne, AmountSpecified: big.NewInt(-uniSwapAmount), SqrtPriceLimitX96: limit}
+		var err error
+		t.data, err = w.routerABI.Pack("swap", newUniPoolKey(common.HexToAddress(w.cfg.Token)), params, uniTestSettings{}, []byte{})
+		return t, err
+	case stabilityPQ:
+		return w.pq[w.rng.Intn(len(w.pq))], nil
+	}
+	return t, fmt.Errorf("unknown workload")
+}
