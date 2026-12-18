@@ -40,7 +40,8 @@ const (
 	pqVectorsPattern   = "testdata/pq-vectors-%s.json"
 	// defaultPQKeys is the number of PQ keys registered when neither --keys nor
 	// precompileParams.keys is set.
-	defaultPQKeys = 16
+	defaultPQKeys    = 16
+	pqCalldataFormat = "pubkey-calldata-v1"
 )
 
 var (
@@ -73,6 +74,7 @@ type pqVector struct {
 
 // pqArtifact is what precompile-init leaves behind for the bench.
 type pqArtifact struct {
+	Format    string `json:"format"`
 	PQAccount string `json:"pqaccount"`
 	Scheme    string `json:"scheme"`
 	Keys      int    `json:"keys"`
@@ -128,7 +130,7 @@ func tamper(v pqVector) pqVector {
 func packExecute(pqABI abi.ABI, scheme string, id int, v pqVector) ([]byte, error) {
 	var digest [32]byte
 	copy(digest[:], v.digest)
-	return pqABI.Pack(executeMethod(scheme), big.NewInt(int64(id)), digest, v.sig)
+	return pqABI.Pack(executeMethod(scheme), big.NewInt(int64(id)), digest, v.pk, v.sig)
 }
 
 // preflight proves the precompile is live and behaves before any money or time is spent: a valid
@@ -188,7 +190,7 @@ func waitReceipt(ec *ethclient.Client, hash ethcmn.Hash) error {
 }
 
 // PrecompileInit checks the precompile, funds the bench accounts, deploys PQAccount and registers
-// one PQ public key per vector.
+// one PQ public-key hash per vector. Executions carry the full public key in calldata.
 func PrecompileInit(amountStr, configPath, schemeFlag string, keysFlag int) error {
 	if err := loadConfig(configPath); err != nil {
 		return err
@@ -278,15 +280,15 @@ func PrecompileInit(amountStr, configPath, schemeFlag string, keysFlag int) erro
 		return fmt.Errorf("register keys: %w", err)
 	}
 	for id := range vectors {
-		stored, callErr := callPQ(ec, pqABI, pq, "pubkeys", big.NewInt(int64(id)))
+		stored, callErr := callPQ(ec, pqABI, pq, "pubkeyHashes", big.NewInt(int64(id)))
 		if callErr != nil {
 			return callErr
 		}
-		if !bytes.Equal(stored[0].([]byte), vectors[id].pk) {
+		if stored[0].([32]byte) != [32]byte(crypto.Keccak256Hash(vectors[id].pk)) {
 			return fmt.Errorf("key %d was not registered correctly", id)
 		}
 	}
-	log.Printf("✅ registered %d %s keys on PQAccount %s\n", len(vectors), scheme, pq)
+	log.Printf("✅ registered %d %s key hashes on PQAccount %s (public keys supplied in calldata)\n", len(vectors), scheme, pq)
 
 	// Dry-run one verification to measure the real per-tx gas, then leave 20% headroom.
 	data, err := packExecute(pqABI, scheme, 0, vectors[0])
@@ -297,7 +299,7 @@ func PrecompileInit(amountStr, configPath, schemeFlag string, keysFlag int) erro
 	if err != nil {
 		return fmt.Errorf("estimate %s gas (a valid vector must verify): %w", executeMethod(scheme), err)
 	}
-	art := pqArtifact{PQAccount: pq.Hex(), Scheme: scheme, Keys: len(vectors), GasLimit: execGas * 12 / 10}
+	art := pqArtifact{Format: pqCalldataFormat, PQAccount: pq.Hex(), Scheme: scheme, Keys: len(vectors), GasLimit: execGas * 12 / 10}
 	if err := os.MkdirAll(filepath.Dir(pqAccountArtifacts), 0o755); err != nil {
 		return fmt.Errorf("create artifact dir: %w", err)
 	}
@@ -316,6 +318,9 @@ func loadPQArtifact() (pqArtifact, error) {
 	}
 	if err := json.Unmarshal(bs, &art); err != nil {
 		return art, fmt.Errorf("parse %s: %w", pqAccountArtifacts, err)
+	}
+	if art.Format != pqCalldataFormat {
+		return art, fmt.Errorf("PQAccount artifact format %q is incompatible with %s: re-run precompile-init to deploy the calldata-public-key contract", art.Format, pqCalldataFormat)
 	}
 	return art, nil
 }
@@ -368,8 +373,8 @@ func PrecompileBench(configPath, schemeFlag string) error {
 		calldataLen = len(data)
 		templates = append(templates, utils.NewTxParam(&to, nil, art.GasLimit, gasPrice, data))
 	}
-	log.Printf("🚀 %s precompile bench: PQAccount=%s keys=%d (%d tampered, those txs revert) gasLimit=%d calldata≈%dB\n",
-		scheme, to, len(vectors), invalid, art.GasLimit, calldataLen)
+	log.Printf("🚀 %s precompile bench: PQAccount=%s format=%s keys=%d (%d tampered, those txs revert) gasLimit=%d calldata≈%dB\n",
+		scheme, to, art.Format, len(vectors), invalid, art.GasLimit, calldataLen)
 
 	utils.RunTxs(func(_ ethcmn.Address) []utils.TxParam { return templates })
 	return nil

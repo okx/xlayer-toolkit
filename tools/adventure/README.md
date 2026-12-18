@@ -188,7 +188,7 @@ These parameters are passed to the on-chain simulator contract to shape each tra
 ## 🔐 Post-quantum precompile bench
 
 Every tx is an ordinary EOA tx to `PQAccount` (`simulator/src/PQAccount.sol`), a minimal AA-style
-verifier: it looks up the registered PQ public key, verifies a signature through the XLayer
+verifier: each call carries the full PQ public key in calldata, checks its registered hash, verifies a signature through the XLayer
 precompile (`0x…0100` ML-DSA-65, `0x…0101` SLH-DSA-SHA2-128s), and bumps a per-key counter.
 
 - `precompile-init` first calls each precompile directly (valid signature must return 1, tampered
@@ -200,7 +200,7 @@ precompile (`0x…0100` ML-DSA-65, `0x…0101` SLH-DSA-SHA2-128s), and bumps a p
   wired in through a `replace` in `go.mod`. Initialise it once with
   `git submodule update --init tools/adventure/third_party/xlayer-sdk`. To move to a newer SDK
   commit, check it out inside the submodule and commit the new pointer. Keys and signatures depend
-  only on the key index, so `precompile-init` (which registers the public keys) and
+  only on the key index, so `precompile-init` (which registers public-key hashes) and
   `precompile-bench` (which signs again) agree exactly; every vector is verified before use.
   The number of keys comes from `--keys`, else `precompileParams.keys`, else 16 (`PQ_KEYS` in
   the Makefile); slh-dsa supports at most 256.
@@ -209,8 +209,17 @@ precompile (`0x…0100` ML-DSA-65, `0x…0101` SLH-DSA-SHA2-128s), and bumps a p
   verification. Accounts are spread round-robin over the registered keys.
 - `precompileParams.invalidRatio` (0..1) makes that fraction of keys send a tampered signature; those
   txs revert after paying for verification.
-- Measured per tx on the real precompiles (gas incl. 21k base, calldata, key `SLOAD`s and the
-  counter): ML-DSA-65 ≈ 245k gas / 3.5 KB calldata, SLH-DSA ≈ 336k gas / 8 KB calldata. The
-  verification itself is only 9k (ML-DSA) / 30k (SLH-DSA) of that, so expect calldata, key loads and
-  block gas limit, not verification CPU, to bound TPS in `direct`-sized blocks.
+- `register(id, pk)` stores only `keccak256(pk)`. Both execute methods take
+  `(uint256 id, bytes32 digest, bytes pk, bytes sig)`. Each verification reads one key-hash slot
+  and checks the supplied public key, rather than loading the full key from storage. The success
+  counter still reads and writes storage. This benchmark is not a production AA wallet: registration
+  is unrestricted, outer transactions use ECDSA, and signed digests are replayed deliberately.
+- ML-DSA-65 calldata is 5,476 bytes, including its 1,952-byte public key and 3,309-byte signature.
+  SLH-DSA calldata is 8,100 bytes. These sizes include the selector and ABI padding. Larger calldata
+  can trigger the EIP-7623 floor, so removing public-key SLOADs does not guarantee lower total gas.
+  The old storage-key gas measurements do not apply; use the new init estimate and actual receipts.
+- After updating, re-run `precompile-init` to deploy the new contract. Old
+  `testdata/artifacts/pqaccount.json` files are rejected by their missing or incompatible `format`.
+  Fresh artifacts identify `format=pubkey-calldata-v1`; `precompile-bench` and `precompile-status`
+  both use that deployment. No node image rebuild or devnet reset is needed.
 - Changing `PQAccount.sol` requires regenerating `bench/pq_account.go` (command in its header).
