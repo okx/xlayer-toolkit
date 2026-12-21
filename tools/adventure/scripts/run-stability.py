@@ -64,12 +64,13 @@ def batcher_metrics(url):
     return values
 
 
-def save_heap(base_url, out):
-    # No forced GC: preserve normal GC behavior during periodic observations.
-    path = out / ('batcher-heap-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + '.pb.gz')
+def save_heap(base_url, out, force_gc=False):
+    # Forced GC is opt-in and must be matched between baseline and candidate runs.
+    path = out / ('batcher-heap-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + ('.gc' if force_gc else '') + '.pb.gz')
     temporary = path.with_suffix(path.suffix + '.partial')
     try:
-        with urllib.request.urlopen(base_url.rstrip('/') + '/debug/pprof/heap', timeout=30) as response:
+        url = base_url.rstrip('/') + '/debug/pprof/heap' + ('?gc=1' if force_gc else '')
+        with urllib.request.urlopen(url, timeout=60 if force_gc else 30) as response:
             with temporary.open('wb') as stream:
                 size = 0
                 while True:
@@ -110,6 +111,8 @@ def main():
                         help='At this RSS, stop load, capture heap, then stop op-batcher; 0 disables')
     parser.add_argument('--heap-interval', type=float, default=300)
     parser.add_argument('--heap-growth-gib', type=float, default=1)
+    parser.add_argument('--heap-force-gc', action='store_true',
+                        help='Force GC at each heap capture and record post-GC metrics; apply equally to both A/B runs')
     parser.add_argument('--require-devnet-running', action='store_true',
                         help='Stop load if a monitored devnet component exits')
     args = parser.parse_args()
@@ -117,6 +120,8 @@ def main():
         parser.error('interval and min-free-gib must be positive')
     if args.batcher_max_rss_gib < 0 or args.heap_interval < 30 or args.heap_growth_gib <= 0:
         parser.error('invalid batcher capture settings')
+    if args.heap_force_gc and not args.batcher_pprof_url:
+        parser.error('--heap-force-gc requires --batcher-pprof-url')
     if (args.batcher_pprof_url or args.batcher_max_rss_gib) and not args.batcher_metrics_url:
         parser.error('batcher pprof and RSS protection require --batcher-metrics-url')
     if not all(math.isfinite(x) for x in (args.interval, args.min_free_gib, args.batcher_max_rss_gib, args.heap_interval, args.heap_growth_gib)):
@@ -208,8 +213,13 @@ def main():
                             grew = rss - last_heap_rss >= args.heap_growth_gib * GIB
                             if args.batcher_pprof_url and (due or grew or limit_hit):
                                 try:
-                                    emit('heap_profile', **save_heap(args.batcher_pprof_url, out))
+                                    emit('heap_profile', forcedGC=args.heap_force_gc,
+                                         **save_heap(args.batcher_pprof_url, out, args.heap_force_gc))
                                     last_heap_time, last_heap_rss = time.monotonic(), rss
+                                    if args.heap_force_gc:
+                                        after_gc = batcher_metrics(args.batcher_metrics_url)
+                                        emit('batcher_go_after_gc', values=after_gc)
+                                        last_heap_rss = after_gc['process_resident_memory_bytes']
                                 except Exception as error:
                                     emit('heap_profile_error', error=str(error))
                                     # Evidence is required for this run; do not continue without it.

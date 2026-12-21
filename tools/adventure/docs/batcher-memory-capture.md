@@ -109,3 +109,10 @@ Interpretation:
 - A drop after safe advancement/pruning is evidence of backlog-linked retention. Do not require RSS to immediately fall after every object release.
 
 Use the same workload and capture settings for a later candidate-fix run. A shorter, memory-capped run can establish growth and identify objects without reproducing a host-wide OOM. It does not establish four-day stability.
+
+
+## Capture after forced GC for A/B verification
+
+Add `--heap-force-gc` to the supervisor command in both newly initialized comparison runs. Each heap request then uses `heap?gc=1`, saves a `.gc.pb.gz` file, and emits a `batcher_go_after_gc` metrics sample. The original `batcher_go` event is the pre-capture sample. Forcing GC changes normal collection behavior, so compare baseline and fixed runs with this setting matched. The existing non-forced-GC run remains useful evidence but is not a matched post-GC baseline.
+
+The queue-reference candidate and its regression runner are in the optimism branch `fix/batcher-pruned-references`, documented in `docs/ai/batcher-memory-ab.md` there. A test-machine failure to build the package is not evidence that the GC regression reproduced.
