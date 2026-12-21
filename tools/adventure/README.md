@@ -4,17 +4,33 @@
 
 Adventure is a stress testing tool for X Layer (Optimism L2), using **20,000 accounts** for concurrent ERC20 token and native token transfer benchmarks to evaluate chain performance and stability.
 
-## Docker
+## OKOne build
 
-From the repository root, run the following commands on the build host. The script initializes the pinned PQ SDK submodule if missing. It builds an image without pushing it.
+Set the build root to `tools/adventure`. Run `.okone-cicd/compile/build.sh` without
+arguments on a Linux runner with Go 1.22 or newer, a C compiler and static libc
+development files. Use the same CPU architecture for compilation and packaging.
+The script initializes the pinned PQ SDK submodule if needed and writes a
+statically linked Linux executable to `dist/adventure`. The compile job needs
+no Docker CLI or daemon.
+
+Publish only `dist/` as the compile artifact. Restore it under the same build
+root before running the image job with `.okone-cicd/dockerfile/Dockerfile`.
+The Docker build context must contain `dist/adventure`. The image job can
+override `RUNTIME_IMAGE` with an Alpine-compatible base.
+
+## Local Docker build
+
+From the repository root, run these commands with Docker BuildKit enabled.
+The first build exports the binary to `dist/adventure`. The second packages
+it with the same runtime Dockerfile used in CI. Neither step pushes an image.
 
 ```bash
 cd tools/adventure
-./.okone-cicd/compile/build.sh
+./scripts/build-image.sh
 docker run --rm adventure:local --help
 ```
 
-To choose a tag and target architecture, run `./.okone-cicd/compile/build.sh adventure:amd64 --platform linux/amd64` or `./.okone-cicd/compile/build.sh adventure:arm64 --platform linux/arm64`. Cross-platform builds require a builder capable of running the target architecture. The image builds Adventure with CGO and includes OpenSSL for testnet account generation.
+To choose a tag and target architecture, run `./scripts/build-image.sh adventure:amd64 --platform linux/amd64` or `./scripts/build-image.sh adventure:arm64 --platform linux/arm64`. Cross-platform builds require a builder capable of running the target architecture. The runtime includes OpenSSL for testnet account generation.
 
 The script forwards optional `BUILDER_IMAGE` and `RUNTIME_IMAGE` environment variables as Docker build arguments. They default to `golang:1.25-alpine` and `alpine:3.23`. Use Alpine-compatible replacements because both stages install packages with `apk`. The builder also needs the Go toolchain.
 
