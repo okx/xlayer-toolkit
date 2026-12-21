@@ -6,15 +6,22 @@
 
 在仓库根目录执行 `git submodule update --init tools/adventure/third_party/xlayer-sdk`，然后在工具目录执行 `go build -o ./adventure .`。
 
-通过运行环境注入以下变量。不要把值放入 JSON、命令行、终端记录或报告。
+首次初始化需要 PATH 中有 OpenSSL。默认只需通过运行环境提供以下两项，命令行、配置和日志中不填写实际值。
 
 | 环境变量 | 用途 |
 |---|---|
 | XLAYER_TESTNET_RPC | 支持 HTTP(S)、批量查询、pending nonce、eth_getBlockReceipts 的测试网入口 |
-| XLAYER_DEPLOYER_KEY | 首次部署或恢复未完成部署时使用的独立测试账户。压测不需要 |
-| XLAYER_BENCH_ACCOUNTS | 按固定顺序、以空白分隔的测试账户签名材料，每项为十六进制。可分段注入 XLAYER_BENCH_ACCOUNTS_1、XLAYER_BENCH_ACCOUNTS_2 等，按数字连续读取 |
+| XLAYER_DEPLOYER_KEY | 专用测试网 rich 账户。负责出资和部署，在 init、check 和 bench 时还用于解锁本地账户缓存。不会作为压测发送方 |
 
-所有段合计应与 accounts 一致。若运行环境限制变量总大小，可只注入所选账户，并相应调整 accounts 和 accountOffset。示例使用 5000 个输入中的前 1499 个，区间为 [0,1499)。不要与其他压测进程共用所选账户。文件锁仅保护同一工作目录的混合命令。
+### 自动准备压测账户
+
+`stability.testnet.accountSource` 默认为 `generated`。首次 `stability-init` 校验链 ID 后，使用 OpenSSL 为选定区间生成独立账户。无需配置 `XLAYER_BENCH_ACCOUNTS`，之前设置的同名变量会被忽略。保留 `accounts=5000` 和 `accountOffset="0:20"` 时只生成 20 个账户。未指定区间则选择全部账户。
+
+账户缓存为 `testdata/artifacts/mixed-1952.json.accounts.enc`，权限为 0600。程序从 rich 账户签名材料和随机盐通过 HKDF-SHA256 派生加密密钥，使用 AES-GCM 加密并校验缓存。首次生成后重新读取验证，随后才会向这些地址转账。重复 init、只读预检和压测均复用这批账户。
+
+请妥善保留加密缓存、部署清单以及原 rich 账户的访问权限。**仅有 rich 账户无法找回随机生成的账户。** 缓存损坏、解锁失败、区间改变或已有部署却缺少缓存时会停止。更换账户规模请在独立工作目录初始化，避免覆盖原部署。不要并发使用相同账户。
+
+已使用外部账户完成部署的旧配置，可显式设置 `stability.testnet.accountSource` 为 `environment`，按原顺序提供 `XLAYER_BENCH_ACCOUNTS` 和可选编号分段。此模式不会生成账户，已完成部署后执行 check 和 bench 无需 rich 账户。
 
 ## 初始化和验证
 

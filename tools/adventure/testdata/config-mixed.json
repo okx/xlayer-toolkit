@@ -14,6 +14,7 @@
     "drainTimeoutSeconds": 180,
     "seed": 1,
     "testnet": {
+      "accountSource": "generated",
       "durationSeconds": 300,
       "maxTransactions": 300,
       "fundingPerAccount": "0.002ETH",

@@ -362,18 +362,18 @@ func StabilityInit(ctx context.Context, path string) (err error) {
 		return e
 	}
 	defer lock.Close()
-	w, e := stabilityAccounts(b, s)
+	raw, e := mixedDial(ctx, b.Rpc[0])
+	if e != nil {
+		return e
+	}
+	defer raw.Close()
+	w, e := stabilityAccounts(ctx, b, s, true)
 	if e != nil {
 		return e
 	}
 	if e = w.loadFree(b); e != nil {
 		return e
 	}
-	raw, e := mixedDial(ctx, b.Rpc[0])
-	if e != nil {
-		return e
-	}
-	defer raw.Close()
 	d := mixedInit{ctx: ctx, ec: ethclient.NewClient(raw), price: utils.ParseGasPriceToBigInt(b.GasPriceGwei, 9)}
 	if e = d.m.load(w); e != nil {
 		return e

@@ -59,8 +59,47 @@ type stabilityWorkload struct {
 	sqrtPrice           *big.Int
 }
 
-func stabilityAccounts(base utils.TransferConfig, s StabilityConfig) (*stabilityWorkload, error) {
-	// Unlike legacy loadConfig, never silently generate new accounts during a soak restart.
+func stabilityRange(base utils.TransferConfig) (int, int, error) {
+	var err error
+	start, end := 0, base.Accounts
+	if base.AccountOffset != "" {
+		parts := strings.Split(base.AccountOffset, ":")
+		if len(parts) != 2 {
+			return 0, 0, fmt.Errorf("accountOffset must be start:end")
+		}
+		start, err = strconv.Atoi(parts[0])
+		if err != nil {
+			return 0, 0, fmt.Errorf("invalid accountOffset start")
+		}
+		end, err = strconv.Atoi(parts[1])
+		if err != nil || start < 0 || end > base.Accounts || start >= end {
+			return 0, 0, fmt.Errorf("invalid accountOffset range")
+		}
+	}
+
+	if end-start < 2 {
+		return 0, 0, fmt.Errorf("at least two benchmark accounts are required")
+	}
+	return start, end, nil
+}
+
+func stabilityAccounts(ctx context.Context, base utils.TransferConfig, s StabilityConfig, init bool) (*stabilityWorkload, error) {
+	start, end, err := stabilityRange(base)
+	if err != nil {
+		return nil, err
+	}
+	w := &stabilityWorkload{cfg: s, rng: rand.New(rand.NewSource(s.Seed)), sqrtPrice: new(big.Int).Lsh(big.NewInt(1), 96)}
+	if s.Testnet != nil && s.Testnet.AccountSource == "generated" {
+		owner, e := newStabilityAccount(os.Getenv("XLAYER_DEPLOYER_KEY"))
+		if e != nil {
+			return nil, fmt.Errorf("set XLAYER_DEPLOYER_KEY to unlock testnet accounts")
+		}
+		w.accounts, e = mixedAccounts(ctx, mixedPath, owner, start, end, init)
+		if e != nil {
+			return nil, e
+		}
+		return w, nil
+	}
 	var entries []string
 	if s.Testnet != nil {
 		entries = strings.Fields(os.Getenv("XLAYER_BENCH_ACCOUNTS"))
@@ -79,27 +118,9 @@ func stabilityAccounts(base utils.TransferConfig, s StabilityConfig) (*stability
 		}
 		entries = strings.Fields(string(raw))
 	}
-	var err error
-	start, end := 0, len(entries)
 	if len(entries) != base.Accounts {
-		return nil, fmt.Errorf("account file contains %d entries, expected %d", len(entries), base.Accounts)
+		return nil, fmt.Errorf("account input contains %d entries, expected %d", len(entries), base.Accounts)
 	}
-	if base.AccountOffset != "" {
-		parts := strings.Split(base.AccountOffset, ":")
-		if len(parts) != 2 {
-			return nil, fmt.Errorf("accountOffset must be start:end")
-		}
-		start, err = strconv.Atoi(parts[0])
-		if err != nil {
-			return nil, fmt.Errorf("invalid accountOffset start")
-		}
-		end, err = strconv.Atoi(parts[1])
-		if err != nil || start < 0 || end > len(entries) || start >= end {
-			return nil, fmt.Errorf("invalid accountOffset range")
-		}
-	}
-
-	w := &stabilityWorkload{cfg: s, rng: rand.New(rand.NewSource(s.Seed)), sqrtPrice: new(big.Int).Lsh(big.NewInt(1), 96)}
 	seen := map[common.Address]bool{}
 	for i, k := range entries[start:end] {
 		a, err := newStabilityAccount(k)
@@ -111,9 +132,6 @@ func stabilityAccounts(base utils.TransferConfig, s StabilityConfig) (*stability
 		}
 		seen[a.address] = true
 		w.accounts = append(w.accounts, a)
-	}
-	if len(w.accounts) < 2 {
-		return nil, fmt.Errorf("at least two benchmark accounts are required")
 	}
 	if s.Testnet != nil {
 		return w, nil
@@ -128,7 +146,7 @@ func stabilityAccounts(base utils.TransferConfig, s StabilityConfig) (*stability
 	return w, nil
 }
 func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils.TransferConfig, s StabilityConfig) (*stabilityWorkload, error) {
-	w, err := stabilityAccounts(base, s)
+	w, err := stabilityAccounts(ctx, base, s, false)
 	if err != nil {
 		return nil, err
 	}

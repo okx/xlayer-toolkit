@@ -27,19 +27,26 @@ import (
 const mixedPath = "testdata/artifacts/mixed-1952.json"
 
 type mixedConfig struct {
-	L1Reserve string `json:"l1ReservePerTx"`
-	reserve   *big.Int
-	Mix       map[string]int `json:"mix"`
-	Duration  int            `json:"durationSeconds"`
-	MaxTx     int            `json:"maxTransactions"`
-	Funding   string         `json:"fundingPerAccount"`
-	InitLimit string         `json:"initLimit"`
-	RunLimit  string         `json:"runLimit"`
-	weights   [stabilityKinds]int
-	batch     int
+	AccountSource string `json:"accountSource,omitempty"`
+	L1Reserve     string `json:"l1ReservePerTx"`
+	reserve       *big.Int
+	Mix           map[string]int `json:"mix"`
+	Duration      int            `json:"durationSeconds"`
+	MaxTx         int            `json:"maxTransactions"`
+	Funding       string         `json:"fundingPerAccount"`
+	InitLimit     string         `json:"initLimit"`
+	RunLimit      string         `json:"runLimit"`
+	weights       [stabilityKinds]int
+	batch         int
 }
 
 func (c *mixedConfig) validate(b *utils.TransferConfig, raw []byte) error {
+	if c.AccountSource == "" {
+		c.AccountSource = "generated"
+	}
+	if c.AccountSource != "generated" && c.AccountSource != "environment" {
+		return errors.New("accountSource must be generated or environment")
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
