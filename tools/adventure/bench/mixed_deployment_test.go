@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,13 +15,33 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/okx/adventure/utils"
 )
 
 // Model a read replica that has already mined every journaled transaction.
 // No send method is registered. A resume that broadcasts will fail.
 type deploymentReplica struct {
-	owner common.Address
-	next  uint64
+	owner  common.Address
+	next   uint64
+	inputs map[common.Address][]byte
+}
+
+// Match independently prepared fixtures. Reject calls to unknown contracts.
+func (n *deploymentReplica) Call(msg map[string]any, _ string) (hexutil.Bytes, error) {
+	to, _ := msg["to"].(string)
+	expected, ok := n.inputs[common.HexToAddress(to)]
+	if !ok {
+		return nil, errors.New("unexpected precompile address")
+	}
+	input, _ := msg["input"].(string)
+	if input == "" {
+		input, _ = msg["data"].(string)
+	}
+	result := make(hexutil.Bytes, 32)
+	if bytes.Equal(common.FromHex(input), expected) {
+		result[31] = 1
+	}
+	return result, nil
 }
 
 func (n *deploymentReplica) GetBalance(a common.Address, _ string) hexutil.Big {
@@ -95,7 +116,18 @@ func newReplicaInit(t *testing.T, mlOnly bool) (*mixedInit, *stabilityWorkload) 
 	}
 	server := rpc.NewServer()
 	t.Cleanup(server.Stop)
-	if err = server.RegisterName("eth", &deploymentReplica{owner: actors[0].address}); err != nil {
+	node := &deploymentReplica{owner: actors[0].address, inputs: make(map[common.Address][]byte)}
+	for _, scheme := range []string{SchemeMLDSA, SchemeSLHDSA} {
+		if mlOnly && scheme == SchemeSLHDSA {
+			continue
+		}
+		vectors, e := SignPQVectors(scheme, 1)
+		if e != nil {
+			t.Fatal(e)
+		}
+		node.inputs[precompileAddress(scheme)] = precompileInput(scheme, vectors[0])
+	}
+	if err = server.RegisterName("eth", node); err != nil {
 		t.Fatal(err)
 	}
 	client := rpc.DialInProc(server)
@@ -110,7 +142,9 @@ func newReplicaInit(t *testing.T, mlOnly bool) (*mixedInit, *stabilityWorkload) 
 	if err := d.m.load(w); err != nil {
 		t.Fatal(err)
 	}
-	d.m.Owner, d.m.MLOnly, d.m.Funding, d.m.Keys = d.owner.address, mlOnly, c.Funding, 1
+	t.Setenv("XLAYER_DEPLOYER_KEY", hexutil.Encode(raw[:scalarSize]))
+	t.Setenv("XLAYER_BENCH_ACCOUNTS", hexutil.Encode(raw[scalarSize:2*scalarSize])+" "+hexutil.Encode(raw[2*scalarSize:]))
+	c.AccountSource = "environment"
 	return d, w
 }
 
@@ -120,18 +154,13 @@ func TestDeploymentResume(t *testing.T) {
 			temporaryDeployment(t)
 			d, w := newReplicaInit(t, profile == "ml-only")
 			ctx := context.Background()
-			accounts := []common.Address{w.accounts[0].address, w.accounts[1].address}
-			if err := d.checkFunding(ctx, w.cfg.Testnet, accounts); err != nil {
+			if err := d.ensureDeployment(ctx, w, 1); err != nil {
 				t.Fatal(err)
 			}
 			if len(d.m.TopUps) != 1 || len(d.m.TopUps[0].Addresses) != 2 {
 				t.Fatal("equal deficits not grouped")
 			}
-			// Only ABI serialization is under test here. The replica does not execute bytecode.
-			vectors := map[string][]pqVector{SchemeMLDSA: {{}}, SchemeSLHDSA: {{}}}
-			if err := d.deploy(ctx, accounts, vectors); err != nil {
-				t.Fatal(err)
-			}
+			verifyDeployedWorkload(t, w, d.m)
 			var saved mixedManifest
 			if err := saved.loadForRun(w, 1); err != nil {
 				t.Fatal(err)
@@ -143,7 +172,7 @@ func TestDeploymentResume(t *testing.T) {
 			steps := len(saved.Steps)
 			d.m = saved
 			d.m.Ready = false
-			if err := d.deploy(ctx, accounts, vectors); err != nil {
+			if err := d.ensureDeployment(ctx, w, 1); err != nil {
 				t.Fatal(err)
 			}
 			if d.m.Reserved.Cmp(before) != 0 || len(d.m.Steps) != steps {
@@ -154,5 +183,86 @@ func TestDeploymentResume(t *testing.T) {
 				t.Fatal("changed account ordering accepted")
 			}
 		})
+	}
+}
+
+// Use a separate read endpoint to verify that reloading depends only on
+// persisted addresses, pool identity and the registered public key hashes.
+type contractReplica struct {
+	preflightNode
+	responses map[common.Address]common.Hash
+}
+
+func (n contractReplica) GetCode(a common.Address, _ string) hexutil.Bytes {
+	if _, ok := n.responses[a]; ok {
+		return hexutil.Bytes{1}
+	}
+	return nil
+}
+
+func (n contractReplica) Call(msg map[string]any, _ string) (hexutil.Bytes, error) {
+	to, _ := msg["to"].(string)
+	word, ok := n.responses[common.HexToAddress(to)]
+	if !ok {
+		return nil, errors.New("unknown contract")
+	}
+	return word.Bytes(), nil
+}
+
+func verifyDeployedWorkload(t *testing.T, w *stabilityWorkload, m mixedManifest) {
+	t.Helper()
+	ctx := context.Background()
+	node := contractReplica{responses: map[common.Address]common.Hash{}}
+	for _, art := range []pqArtifact{m.ML, m.SLH} {
+		if art.Keys == 0 {
+			continue
+		}
+		v, err := SignPQVectors(art.Scheme, art.Keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		node.responses[common.HexToAddress(art.PQAccount)] = crypto.Keccak256Hash(v[0].pk)
+	}
+	if !m.MLOnly {
+		node.responses[m.Router] = common.BytesToHash(m.Manager.Bytes())
+		node.responses[m.Manager] = common.Hash{}
+		node.responses[m.Token] = common.BigToHash(big.NewInt(uniSwapAmount))
+		node.responses[m.ERC20] = common.BigToHash(big.NewInt(1))
+		w.cfg.Testnet.weights[stabilityERC20] = 1
+		w.cfg.Testnet.weights[stabilitySLH] = 1
+	}
+	server := rpc.NewServer()
+	defer server.Stop()
+	if err := server.RegisterName("eth", node); err != nil {
+		t.Fatal(err)
+	}
+	raw := rpc.DialInProc(server)
+	defer raw.Close()
+	ec := ethclient.NewClient(raw)
+	base := utils.TransferConfig{Accounts: 2, PrecompileParams: utils.PQParams{Keys: 1}}
+	loaded, err := loadStabilityWorkload(ctx, ec, base, w.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.pq) != 1 || (len(loaded.slh) == 0) != m.MLOnly || loaded.poolID != m.PoolID {
+		t.Fatal("reloaded wrong legs")
+	}
+	r := stabilityRunner{w: loaded, ec: ec, rpc: raw, price: big.NewInt(1)}
+	if err := r.initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.cursor != 2 || loaded.accounts[0].nonce != 7 {
+		t.Fatal("preflight did not load initial state")
+	}
+	if !m.MLOnly {
+		wrong := loaded.cfg
+		wrong.Manager = m.Token.Hex()
+		if err := verifyPoolContracts(ctx, ec, wrong); err == nil {
+			t.Fatal("accepted a mismatched router manager")
+		}
+		m.PoolID = common.Hash{}
+		if _, err := loaded.loadContracts(ctx, ec, m); err == nil {
+			t.Fatal("accepted an incorrect pool ID")
+		}
 	}
 }

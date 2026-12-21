@@ -215,6 +215,12 @@ func TestReadOnlyTestnetSession(t *testing.T) {
 	if err = writeMixed(mixedPath, m); err != nil {
 		t.Fatal(err)
 	}
+	// A ready journal must let init verify the deployment without a deployer
+	// or any submission RPC, and must release the lock before the next check.
+	t.Setenv("XLAYER_DEPLOYER_KEY", "")
+	if err = StabilityInit(ctx, file); err != nil {
+		t.Fatal(err)
+	}
 	if err = StabilityCheck(ctx, file); err != nil {
 		t.Fatal(err)
 	}
