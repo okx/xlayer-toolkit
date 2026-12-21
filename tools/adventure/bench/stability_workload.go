@@ -23,9 +23,13 @@ const (
 	stabilityAMM
 	stabilityPQ
 	stabilityRefill
+	stabilitySLH
+	stabilityFreeTransfer
+	stabilityFreeApprove
+	stabilityKinds
 )
 
-var stabilityNames = [4]string{"erc20", "amm", "ml-dsa-65", "refill"}
+var stabilityNames = [stabilityKinds]string{"erc20", "amm", "ml-dsa-65", "refill", "slh-dsa", "gasless-transfer", "gasless-approve"}
 
 type stabilityAccount struct {
 	key          *ecdsa.PrivateKey
@@ -49,18 +53,33 @@ type stabilityWorkload struct {
 	accounts            []*stabilityAccount
 	treasury            *stabilityAccount
 	erc20ABI, routerABI abi.ABI
-	pq                  []stabilityTemplate
+	pq, slh             []stabilityTemplate
+	free                [2]stabilityTemplate
 	rng                 *rand.Rand
 	sqrtPrice           *big.Int
 }
 
-func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils.TransferConfig, s StabilityConfig) (*stabilityWorkload, error) {
+func stabilityAccounts(base utils.TransferConfig, s StabilityConfig) (*stabilityWorkload, error) {
 	// Unlike legacy loadConfig, never silently generate new accounts during a soak restart.
-	raw, err := os.ReadFile(fmt.Sprintf("testdata/accounts/accounts-%d.txt", base.Accounts))
-	if err != nil {
-		return nil, err
+	var entries []string
+	if s.Testnet != nil {
+		entries = strings.Fields(os.Getenv("XLAYER_BENCH_ACCOUNTS"))
+		// Split large account sets to stay below per-variable OS limits.
+		for i := 1; len(entries) < base.Accounts; i++ {
+			part := strings.Fields(os.Getenv(fmt.Sprintf("XLAYER_BENCH_ACCOUNTS_%d", i)))
+			if len(part) == 0 {
+				break
+			}
+			entries = append(entries, part...)
+		}
+	} else {
+		raw, err := os.ReadFile(fmt.Sprintf("testdata/accounts/accounts-%d.txt", base.Accounts))
+		if err != nil {
+			return nil, err
+		}
+		entries = strings.Fields(string(raw))
 	}
-	entries := strings.Fields(string(raw))
+	var err error
 	start, end := 0, len(entries)
 	if len(entries) != base.Accounts {
 		return nil, fmt.Errorf("account file contains %d entries, expected %d", len(entries), base.Accounts)
@@ -96,12 +115,42 @@ func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils
 	if len(w.accounts) < 2 {
 		return nil, fmt.Errorf("at least two benchmark accounts are required")
 	}
+	if s.Testnet != nil {
+		return w, nil
+	}
 	w.treasury, err = newStabilityAccount(base.SenderPrivateKey)
 	if err != nil {
 		return nil, fmt.Errorf("senderPrivateKey must be a funded refill account")
 	}
 	if seen[w.treasury.address] {
 		return nil, fmt.Errorf("refill account must not be a benchmark sender")
+	}
+	return w, nil
+}
+func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils.TransferConfig, s StabilityConfig) (*stabilityWorkload, error) {
+	w, err := stabilityAccounts(base, s)
+	if err != nil {
+		return nil, err
+	}
+	var m mixedManifest
+	if s.Testnet != nil {
+		if err = m.load(w); err != nil {
+			return nil, err
+		}
+		if !m.Ready {
+			return nil, fmt.Errorf("run stability-init first")
+		}
+		if m.Keys != base.PrecompileParams.Keys || m.ML.Keys != m.Keys || m.SLH.Keys != m.Keys || m.ERC20 == m.Token || m.ML.PQAccount == m.SLH.PQAccount {
+			return nil, fmt.Errorf("inconsistent testnet deployment manifest")
+		}
+		s.ERC20, s.Router, s.Token, s.Manager = m.ERC20.Hex(), m.Router.Hex(), m.Token.Hex(), m.Manager.Hex()
+		w.cfg = s
+		if err = w.loadFree(base); err != nil {
+			return nil, err
+		}
+		if err = w.loadScheme(ctx, ec, m.SLH, SchemeSLHDSA, stabilitySLH); err != nil {
+			return nil, err
+		}
 	}
 	_, managerABI, err := loadUniArtifact("PoolManager")
 	if err != nil {
@@ -110,6 +159,9 @@ func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils
 	w.poolID, err = uniPoolID(managerABI, newUniPoolKey(common.HexToAddress(s.Token)))
 	if err != nil {
 		return nil, err
+	}
+	if s.Testnet != nil && w.poolID != m.PoolID {
+		return nil, fmt.Errorf("pool ID mismatch")
 	}
 	w.erc20ABI, err = abi.JSON(strings.NewReader(ERC20ABI))
 	if err != nil {
@@ -135,35 +187,50 @@ func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils
 	if err != nil || len(managerOut) != 32 || common.BytesToAddress(managerOut) != common.HexToAddress(s.Manager) {
 		return nil, fmt.Errorf("router manager does not match stability.manager")
 	}
-	art, err := loadPQArtifact()
-	if err != nil {
-		return nil, err
+	art := m.ML
+	if s.Testnet == nil {
+		art, err = loadPQArtifact()
+		if err != nil {
+			return nil, err
+		}
 	}
-	if art.Scheme != SchemeMLDSA || art.Keys < 1 || art.Keys > 256 {
-		return nil, fmt.Errorf("ML-DSA-65 calldata artifact with 1..256 keys required")
+	return w, w.loadScheme(ctx, ec, art, SchemeMLDSA, stabilityPQ)
+}
+func (w *stabilityWorkload) loadScheme(ctx context.Context, ec *ethclient.Client, art pqArtifact, scheme string, kind int) error {
+	var templates []stabilityTemplate
+	if art.Format != pqCalldataFormat || art.GasLimit == 0 {
+		return fmt.Errorf("invalid PQ artifact")
 	}
-	vectors, err := SignPQVectors(SchemeMLDSA, art.Keys)
+	if art.Scheme != scheme || art.Keys < 1 || art.Keys > 256 {
+		return fmt.Errorf("matching PQ calldata artifact with 1..256 keys required")
+	}
+	vectors, err := SignPQVectors(scheme, art.Keys)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	parsed, err := abi.JSON(strings.NewReader(PQAccountABI))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	pqAddress := common.HexToAddress(art.PQAccount)
 	for id, v := range vectors {
 		query, _ := parsed.Pack("pubkeyHashes", big.NewInt(int64(id)))
 		out, err := ec.CallContract(ctx, ethereum.CallMsg{To: &pqAddress, Data: query}, nil)
 		if err != nil || common.BytesToHash(out) != crypto.Keccak256Hash(v.pk) {
-			return nil, fmt.Errorf("PQ key %d does not match deployed account", id)
+			return fmt.Errorf("PQ key %d does not match deployed account", id)
 		}
-		data, err := packExecute(parsed, SchemeMLDSA, id, v)
+		data, err := packExecute(parsed, scheme, id, v)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		w.pq = append(w.pq, stabilityTemplate{to: pqAddress, data: data, value: new(big.Int), gas: art.GasLimit, kind: stabilityPQ})
+		templates = append(templates, stabilityTemplate{to: pqAddress, data: data, value: new(big.Int), gas: art.GasLimit, kind: kind})
 	}
-	return w, nil
+	if kind == stabilityPQ {
+		w.pq = templates
+	} else {
+		w.slh = templates
+	}
+	return nil
 }
 func newStabilityAccount(raw string) (*stabilityAccount, error) {
 	k, err := crypto.HexToECDSA(strings.TrimPrefix(raw, "0x"))
@@ -173,9 +240,16 @@ func newStabilityAccount(raw string) (*stabilityAccount, error) {
 	return &stabilityAccount{key: k, address: crypto.PubkeyToAddress(k.PublicKey), tokenBalance: new(big.Int), balance: new(big.Int)}, nil
 }
 func (w *stabilityWorkload) chooseKind() int {
-	total := w.cfg.Weights[0] + w.cfg.Weights[1] + w.cfg.Weights[2]
+	weights := w.cfg.Weights[:]
+	if c := w.cfg.Testnet; c != nil {
+		weights = c.weights[:]
+	}
+	total := 0
+	for _, v := range weights {
+		total += v
+	}
 	n := w.rng.Intn(total)
-	for i, v := range w.cfg.Weights {
+	for i, v := range weights {
 		if n < v {
 			return i
 		}
@@ -207,6 +281,10 @@ func (w *stabilityWorkload) template(a *stabilityAccount, index, kind int) (stab
 		var err error
 		t.data, err = w.routerABI.Pack("swap", newUniPoolKey(common.HexToAddress(w.cfg.Token)), params, uniTestSettings{}, []byte{})
 		return t, err
+	case stabilityFreeTransfer, stabilityFreeApprove:
+		return w.free[kind-stabilityFreeTransfer], nil
+	case stabilitySLH:
+		return w.slh[w.rng.Intn(len(w.slh))], nil
 	case stabilityPQ:
 		return w.pq[w.rng.Intn(len(w.pq))], nil
 	}

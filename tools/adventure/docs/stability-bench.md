@@ -1,5 +1,7 @@
 # Run a continuous mixed devnet workload
 
+For chain 1952, use the [mixed testnet instructions](mixed-testnet.md). The supervisor below is for local devnet only.
+
 `stability-bench` sends ERC20 transfers, Uniswap v4 swaps, and ML-DSA-65 calldata transactions until you stop it. It targets 50% of the sequencer's block gas limit over a rolling 30-block window. Four days is an observation milestone. There is no total-duration setting.
 
 ## Prepare the existing devnet

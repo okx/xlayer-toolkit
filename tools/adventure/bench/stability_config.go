@@ -14,20 +14,21 @@ import (
 
 // StabilityConfig controls a continuous, gas-budgeted mixed workload. Weights are by tx count.
 type StabilityConfig struct {
-	ERC20               string  `json:"erc20"`
-	Router              string  `json:"router"`
-	Token               string  `json:"token"`
-	Manager             string  `json:"manager"`
-	TargetUtilization   float64 `json:"targetUtilization"`
-	WindowBlocks        int     `json:"windowBlocks"`
-	Weights             [3]int  `json:"weights"`
-	Seed                int64   `json:"seed"`
-	InitialTPS          float64 `json:"initialTPS"`
-	MaxTPS              float64 `json:"maxTPS"`
-	MaxPending          int     `json:"maxPending"`
-	MinBalance          string  `json:"minBalance"`
-	RefillBalance       string  `json:"refillBalance"`
-	DrainTimeoutSeconds int     `json:"drainTimeoutSeconds"`
+	Testnet             *mixedConfig `json:"testnet,omitempty"`
+	ERC20               string       `json:"erc20"`
+	Router              string       `json:"router"`
+	Token               string       `json:"token"`
+	Manager             string       `json:"manager"`
+	TargetUtilization   float64      `json:"targetUtilization"`
+	WindowBlocks        int          `json:"windowBlocks"`
+	Weights             [3]int       `json:"weights"`
+	Seed                int64        `json:"seed"`
+	InitialTPS          float64      `json:"initialTPS"`
+	MaxTPS              float64      `json:"maxTPS"`
+	MaxPending          int          `json:"maxPending"`
+	MinBalance          string       `json:"minBalance"`
+	RefillBalance       string       `json:"refillBalance"`
+	DrainTimeoutSeconds int          `json:"drainTimeoutSeconds"`
 }
 
 func readStabilityConfig(path string) (utils.TransferConfig, StabilityConfig, error) {
@@ -54,6 +55,11 @@ func readStabilityConfig(path string) (utils.TransferConfig, StabilityConfig, er
 	if err = dec.Decode(&s); err != nil {
 		return base, s, err
 	}
+	if s.Testnet != nil {
+		if err := s.Testnet.validate(&base, envelope.Stability); err != nil {
+			return base, s, err
+		}
+	}
 	if len(base.Rpc) != 1 || base.Accounts < 1 || base.GasPriceGwei <= 0 || base.GasPriceGwei > 1000 || math.IsNaN(base.GasPriceGwei) || math.IsInf(base.GasPriceGwei, 0) {
 		return base, s, fmt.Errorf("stability-bench requires one sequencer RPC, accounts > 0 and positive gasPriceGwei")
 	}
@@ -63,13 +69,15 @@ func readStabilityConfig(path string) (utils.TransferConfig, StabilityConfig, er
 	if base.PrecompileParams.InvalidRatio != 0 {
 		return base, s, fmt.Errorf("stability-bench requires invalidRatio=0")
 	}
-	for name, addr := range map[string]string{"erc20": s.ERC20, "router": s.Router, "token": s.Token, "manager": s.Manager} {
-		if !common.IsHexAddress(addr) || common.HexToAddress(addr) == (common.Address{}) {
-			return base, s, fmt.Errorf("stability.%s must be a nonzero address", name)
+	if s.Testnet == nil {
+		for name, addr := range map[string]string{"erc20": s.ERC20, "router": s.Router, "token": s.Token, "manager": s.Manager} {
+			if !common.IsHexAddress(addr) || common.HexToAddress(addr) == (common.Address{}) {
+				return base, s, fmt.Errorf("stability.%s must be a nonzero address", name)
+			}
 		}
-	}
-	if common.HexToAddress(s.ERC20) == common.HexToAddress(s.Token) {
-		return base, s, fmt.Errorf("use separate ERC20-transfer and AMM tokens")
+		if common.HexToAddress(s.ERC20) == common.HexToAddress(s.Token) {
+			return base, s, fmt.Errorf("use separate ERC20-transfer and AMM tokens")
+		}
 	}
 	total := int64(0)
 	for _, w := range s.Weights {

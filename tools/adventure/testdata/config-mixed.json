@@ -1,0 +1,33 @@
+{
+  "accounts": 5000,
+  "accountOffset": "0:1499",
+  "maxBatchSize": 100,
+  "gasPriceGwei": 1,
+  "tokenApprove": "0xa78e2baabaf5c4f36b7fc394725deb68d332eec1",
+  "approveSpender": "0x203B9aD06aeb929427E233587F0020661dd23B11",
+  "tokenTransfer": "0xa78e2baabaf5c4f36b7fc394725deb68d332eec1",
+  "precompileParams": { "keys": 16 },
+  "stability": {
+    "initialTPS": 1,
+    "maxTPS": 1,
+    "maxPending": 20,
+    "drainTimeoutSeconds": 180,
+    "seed": 1,
+    "testnet": {
+      "durationSeconds": 300,
+      "maxTransactions": 300,
+      "fundingPerAccount": "0.002ETH",
+      "l1ReservePerTx": "0.00001ETH",
+      "initLimit": "5ETH",
+      "runLimit": "0.5ETH",
+      "mix": {
+        "erc20": 2,
+        "amm": 2,
+        "gasless-transfer": 1,
+        "gasless-approve": 1,
+        "ml-dsa-65": 1,
+        "slh-dsa": 1
+      }
+    }
+  }
+}

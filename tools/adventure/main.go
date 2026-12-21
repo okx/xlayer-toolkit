@@ -46,6 +46,7 @@ func main() {
 	}
 
 	rootCmd.AddCommand(
+		stabilityInitCmd(),
 		stabilityBenchCmd(),
 		erc20InitCmd(),
 		erc20BenchCmd(),
@@ -574,21 +575,36 @@ func precompileStatusCmd() *cobra.Command {
 	return cmd
 }
 
+func stabilityInitCmd() *cobra.Command {
+	var config string
+	cmd := &cobra.Command{Use: "stability-init", Short: "Provision the mixed testnet workload and resume its deployment journal", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return bench.StabilityInit(ctx, config)
+	}}
+	cmd.Flags().StringVarP(&config, "config-file", "f", "", "Mixed testnet JSON")
+	_ = cmd.MarkFlagRequired("config-file")
+	return cmd
+}
 func stabilityBenchCmd() *cobra.Command {
+	var check bool
 	var config, output string
 	cmd := &cobra.Command{
 		Use:   "stability-bench",
-		Short: "Run ERC20, AMM and ML-DSA-65 mixed traffic until manually stopped",
+		Short: "Run mixed stability traffic on devnet or a bounded testnet session",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			if check {
+				return bench.StabilityCheck(ctx, config)
+			}
 			return bench.StabilityBench(ctx, config, output)
 		},
 	}
 	cmd.Flags().StringVarP(&config, "config-file", "f", "", "Benchmark JSON including stability settings")
-	cmd.Flags().StringVar(&output, "output", "", "Directory for rotated JSONL metrics")
+	cmd.Flags().BoolVar(&check, "check", false, "Read-only testnet preflight")
+	cmd.Flags().StringVar(&output, "output", "testdata/artifacts/metrics", "Directory for rotated JSONL metrics")
 	_ = cmd.MarkFlagRequired("config-file")
-	_ = cmd.MarkFlagRequired("output")
 	return cmd
 }
