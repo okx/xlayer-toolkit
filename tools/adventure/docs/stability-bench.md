@@ -142,3 +142,16 @@ python3 scripts/test-stability-local.py \
 The integration check requires `anvil` and `cast` on `PATH`. It deploys real ERC20 and v4 contracts on a separate local chain. It injects an exact-input PQ precompile test double, then checks three workload types, automatic native refill, graceful drain, and restart. It does not validate real precompile execution performance or four-day stability.
 
 For the batcher OOM investigation, use [the batcher memory capture procedure](batcher-memory-capture.md). It enables opt-in Go metrics, heap captures, component failure detection, and a separate batcher RSS stop threshold.
+
+### Local wrapper boundaries
+
+Run the Python wrappers from `tools/adventure` with the local `./adventure` binary.
+The supervisor reads a JSON file directly under `testdata`. Each run directory must
+be a direct child of `/data/cliff/bench-results` or the trusted parent set in
+`ADVENTURE_RESULTS_ROOT`. Use a private directory without symbolic links.
+The local Anvil check uses the repository's `.scratch-stability-local` directory.
+
+The supervisor only monitors the local devnet on 127.0.0.1 using ports 8123
+(sequencer), 8223 (replica), 17300 (metrics) and 16060 (pprof). Monitoring
+requests ignore proxy settings and reject redirects. For testnet runs use the
+Go CLI directly. These wrapper restrictions do not change its RPC configuration.

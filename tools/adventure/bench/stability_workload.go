@@ -100,6 +100,44 @@ func stabilityAccounts(ctx context.Context, base utils.TransferConfig, s Stabili
 		}
 		return w, nil
 	}
+	entries, err := stabilityEntries(base, s)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) != base.Accounts {
+		return nil, fmt.Errorf("account input contains %d entries, expected %d", len(entries), base.Accounts)
+	}
+	return w.loadEntries(base, entries[start:end])
+}
+
+func (w *stabilityWorkload) loadEntries(base utils.TransferConfig, entries []string) (*stabilityWorkload, error) {
+	seen := map[common.Address]bool{}
+	for i, k := range entries {
+		a, err := newStabilityAccount(k)
+		if err != nil {
+			return nil, fmt.Errorf("invalid signing key at account %d", i)
+		}
+		if seen[a.address] {
+			return nil, fmt.Errorf("duplicate benchmark account")
+		}
+		seen[a.address] = true
+		w.accounts = append(w.accounts, a)
+	}
+	if w.cfg.Testnet != nil {
+		return w, nil
+	}
+	var err error
+	w.treasury, err = newStabilityAccount(base.SenderPrivateKey)
+	if err != nil {
+		return nil, fmt.Errorf("senderPrivateKey must be a funded refill account")
+	}
+	if seen[w.treasury.address] {
+		return nil, fmt.Errorf("refill account must not be a benchmark sender")
+	}
+	return w, nil
+}
+
+func stabilityEntries(base utils.TransferConfig, s StabilityConfig) ([]string, error) {
 	var entries []string
 	if s.Testnet != nil {
 		entries = strings.Fields(os.Getenv("XLAYER_BENCH_ACCOUNTS"))
@@ -118,33 +156,9 @@ func stabilityAccounts(ctx context.Context, base utils.TransferConfig, s Stabili
 		}
 		entries = strings.Fields(string(raw))
 	}
-	if len(entries) != base.Accounts {
-		return nil, fmt.Errorf("account input contains %d entries, expected %d", len(entries), base.Accounts)
-	}
-	seen := map[common.Address]bool{}
-	for i, k := range entries[start:end] {
-		a, err := newStabilityAccount(k)
-		if err != nil {
-			return nil, fmt.Errorf("invalid signing key at account %d", i)
-		}
-		if seen[a.address] {
-			return nil, fmt.Errorf("duplicate benchmark account")
-		}
-		seen[a.address] = true
-		w.accounts = append(w.accounts, a)
-	}
-	if s.Testnet != nil {
-		return w, nil
-	}
-	w.treasury, err = newStabilityAccount(base.SenderPrivateKey)
-	if err != nil {
-		return nil, fmt.Errorf("senderPrivateKey must be a funded refill account")
-	}
-	if seen[w.treasury.address] {
-		return nil, fmt.Errorf("refill account must not be a benchmark sender")
-	}
-	return w, nil
+	return entries, nil
 }
+
 func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils.TransferConfig, s StabilityConfig) (*stabilityWorkload, error) {
 	w, err := stabilityAccounts(ctx, base, s, false)
 	if err != nil {
@@ -152,23 +166,11 @@ func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils
 	}
 	var m mixedManifest
 	if s.Testnet != nil {
-		if err = m.load(w); err != nil {
+		if err := m.loadForRun(w, base.PrecompileParams.Keys); err != nil {
 			return nil, err
 		}
-		if !m.Ready {
-			return nil, fmt.Errorf("run stability-init first")
-		}
 		if s.Testnet.mlOnly() {
-			if m.ML.Keys != m.Keys || m.Keys != base.PrecompileParams.Keys || !validMixedAddress(m.ML.PQAccount) {
-				return nil, fmt.Errorf("invalid ML-DSA deployment")
-			}
 			return w, w.loadScheme(ctx, ec, m.ML, SchemeMLDSA, stabilityPQ)
-		}
-		if m.MLOnly {
-			return nil, fmt.Errorf("ML-only deployment requires ml-dsa-65 as the only active weight")
-		}
-		if m.Keys != base.PrecompileParams.Keys || m.ML.Keys != m.Keys || m.SLH.Keys != m.Keys || m.ERC20 == m.Token || m.ML.PQAccount == m.SLH.PQAccount {
-			return nil, fmt.Errorf("inconsistent testnet deployment manifest")
 		}
 		s.ERC20, s.Router, s.Token, s.Manager = m.ERC20.Hex(), m.Router.Hex(), m.Token.Hex(), m.Manager.Hex()
 		w.cfg = s
@@ -179,6 +181,33 @@ func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils
 			return nil, err
 		}
 	}
+	return w.loadContracts(ctx, ec, m)
+}
+
+func (m *mixedManifest) loadForRun(w *stabilityWorkload, keys int) error {
+	if err := m.load(w); err != nil {
+		return err
+	}
+	if !m.Ready {
+		return fmt.Errorf("run stability-init first")
+	}
+	if w.cfg.Testnet.mlOnly() {
+		if m.ML.Keys != m.Keys || m.Keys != keys || !validMixedAddress(m.ML.PQAccount) {
+			return fmt.Errorf("invalid ML-DSA deployment")
+		}
+		return nil
+	}
+	if m.MLOnly {
+		return fmt.Errorf("ML-only deployment requires ml-dsa-65 as the only active weight")
+	}
+	if m.Keys != keys || m.ML.Keys != m.Keys || m.SLH.Keys != m.Keys || m.ERC20 == m.Token || m.ML.PQAccount == m.SLH.PQAccount {
+		return fmt.Errorf("inconsistent testnet deployment manifest")
+	}
+	return nil
+}
+
+func (w *stabilityWorkload) loadContracts(ctx context.Context, ec *ethclient.Client, m mixedManifest) (*stabilityWorkload, error) {
+	s := w.cfg
 	_, managerABI, err := loadUniArtifact("PoolManager")
 	if err != nil {
 		return nil, err
@@ -198,21 +227,8 @@ func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range []string{s.ERC20, s.Token, s.Router, s.Manager} {
-		code, err := ec.CodeAt(ctx, common.HexToAddress(a), nil)
-		if err != nil {
-			return nil, err
-		}
-		if len(code) == 0 {
-			return nil, fmt.Errorf("no contract code at %s", a)
-		}
-	}
-	// PoolSwapTest must point to the manager whose Swap events we validate.
-	managerCall := crypto.Keccak256([]byte("manager()"))[:4]
-	router := common.HexToAddress(s.Router)
-	managerOut, err := ec.CallContract(ctx, ethereum.CallMsg{To: &router, Data: managerCall}, nil)
-	if err != nil || len(managerOut) != 32 || common.BytesToAddress(managerOut) != common.HexToAddress(s.Manager) {
-		return nil, fmt.Errorf("router manager does not match stability.manager")
+	if err := verifyPoolContracts(ctx, ec, s); err != nil {
+		return nil, err
 	}
 	art := m.ML
 	if s.Testnet == nil {
@@ -223,6 +239,7 @@ func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils
 	}
 	return w, w.loadScheme(ctx, ec, art, SchemeMLDSA, stabilityPQ)
 }
+
 func (w *stabilityWorkload) loadScheme(ctx context.Context, ec *ethclient.Client, art pqArtifact, scheme string, kind int) error {
 	var templates []stabilityTemplate
 	if art.Format != pqCalldataFormat || art.GasLimit == 0 {
@@ -259,6 +276,7 @@ func (w *stabilityWorkload) loadScheme(ctx context.Context, ec *ethclient.Client
 	}
 	return nil
 }
+
 func newStabilityAccount(raw string) (*stabilityAccount, error) {
 	k, err := crypto.HexToECDSA(strings.TrimPrefix(raw, "0x"))
 	if err != nil {
@@ -266,6 +284,7 @@ func newStabilityAccount(raw string) (*stabilityAccount, error) {
 	}
 	return &stabilityAccount{key: k, address: crypto.PubkeyToAddress(k.PublicKey), tokenBalance: new(big.Int), balance: new(big.Int)}, nil
 }
+
 func (w *stabilityWorkload) chooseKind() int {
 	weights := w.cfg.Weights[:]
 	if c := w.cfg.Testnet; c != nil {
@@ -284,6 +303,7 @@ func (w *stabilityWorkload) chooseKind() int {
 	}
 	panic("unreachable weight")
 }
+
 func (w *stabilityWorkload) template(a *stabilityAccount, index, kind int) (stabilityTemplate, error) {
 	t := stabilityTemplate{value: new(big.Int), kind: kind}
 	switch kind {
@@ -316,4 +336,24 @@ func (w *stabilityWorkload) template(a *stabilityAccount, index, kind int) (stab
 		return w.pq[w.rng.Intn(len(w.pq))], nil
 	}
 	return t, fmt.Errorf("unknown workload")
+}
+
+func verifyPoolContracts(ctx context.Context, ec *ethclient.Client, s StabilityConfig) error {
+	for _, a := range []string{s.ERC20, s.Token, s.Router, s.Manager} {
+		code, err := ec.CodeAt(ctx, common.HexToAddress(a), nil)
+		if err != nil {
+			return err
+		}
+		if len(code) == 0 {
+			return fmt.Errorf("no contract code at %s", a)
+		}
+	}
+	// PoolSwapTest must point to the manager whose Swap events we validate.
+	managerCall := crypto.Keccak256([]byte("manager()"))[:4]
+	router := common.HexToAddress(s.Router)
+	managerOut, err := ec.CallContract(ctx, ethereum.CallMsg{To: &router, Data: managerCall}, nil)
+	if err != nil || len(managerOut) != 32 || common.BytesToAddress(managerOut) != common.HexToAddress(s.Manager) {
+		return fmt.Errorf("router manager does not match stability.manager")
+	}
+	return nil
 }

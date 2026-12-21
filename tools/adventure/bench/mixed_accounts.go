@@ -30,7 +30,7 @@ const (
 // OpenSSL supplies the independent secp256k1 scalars in one invocation.
 // No RPC endpoint or signing material is inherited by the subprocess.
 func openSSLRandom(ctx context.Context, n int) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "openssl", "rand", strconv.Itoa(n))
+	cmd := exec.CommandContext(ctx, "/usr/bin/openssl", "rand", strconv.Itoa(n))
 	cmd.Env = []string{}
 	b, err := cmd.Output()
 	if err != nil || len(b) != n {
@@ -119,27 +119,8 @@ func mixedAccounts(ctx context.Context, manifest string, owner *stabilityAccount
 		if !create {
 			return nil, errors.New("missing encrypted accounts; run stability-init or restore the original cache")
 		}
-		for _, p := range []string{manifest, manifest + ".pending", path} {
-			if _, e := os.Lstat(p); !os.IsNotExist(e) {
-				return nil, errors.New("existing deployment or cache detected; restore original accounts or select accountSource=environment for legacy deployments")
-			}
-		}
-		random, e := openSSLRandom(ctx, saltSize+nonceSize+size)
-		if e != nil {
-			return nil, e
-		}
-		defer clear(random)
-		salt, nonce, raw := random[:saltSize], random[saltSize:saltSize+nonceSize], random[saltSize+nonceSize:]
-		if _, e = decodeAccounts(raw, owner.address); e != nil {
-			return nil, e
-		}
-		aead, e := accountCipher(owner, salt)
-		if e != nil {
-			return nil, e
-		}
-		header := append([]byte(accountHeader), random[:saltSize+nonceSize]...)
-		if e = saveAccounts(path, aead.Seal(header, nonce, raw, aad)); e != nil {
-			return nil, e
+		if err := createAccountCache(ctx, manifest, path, owner, size, aad); err != nil {
+			return nil, err
 		}
 		return mixedAccounts(ctx, manifest, owner, start, end, false)
 	}
@@ -161,4 +142,30 @@ func mixedAccounts(ctx context.Context, manifest string, owner *stabilityAccount
 		return nil, errors.New("cannot unlock account cache; check original rich account, accountOffset and cache integrity")
 	}
 	return decodeAccounts(raw, owner.address)
+}
+
+func createAccountCache(ctx context.Context, manifest, path string, owner *stabilityAccount, size int, aad []byte) error {
+	for _, p := range []string{manifest, manifest + ".pending", path} {
+		if _, e := os.Lstat(p); !os.IsNotExist(e) {
+			return errors.New("existing deployment or cache detected; restore original accounts or select accountSource=environment for legacy deployments")
+		}
+	}
+	random, e := openSSLRandom(ctx, saltSize+nonceSize+size)
+	if e != nil {
+		return e
+	}
+	defer clear(random)
+	salt, nonce, raw := random[:saltSize], random[saltSize:saltSize+nonceSize], random[saltSize+nonceSize:]
+	if _, e = decodeAccounts(raw, owner.address); e != nil {
+		return e
+	}
+	aead, e := accountCipher(owner, salt)
+	if e != nil {
+		return e
+	}
+	header := append([]byte(accountHeader), random[:saltSize+nonceSize]...)
+	if e = saveAccounts(path, aead.Seal(header, nonce, raw, aad)); e != nil {
+		return e
+	}
+	return nil
 }

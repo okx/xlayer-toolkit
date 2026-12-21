@@ -136,8 +136,8 @@ func TestMixedRPCGuardAndFunding(t *testing.T) {
 		if e = checkFree(ctx, ec, w); e != nil {
 			t.Fatal(e)
 		}
-		d := mixedInit{ctx: ctx, ec: ec}
-		if e = d.planFunding([]common.Address{{19: 1}, {19: 2}, {19: 3}, {19: 4}}, big.NewInt(3)); e != nil {
+		d := mixedInit{ec: ec}
+		if e = d.planFunding(ctx, []common.Address{{19: 1}, {19: 2}, {19: 3}, {19: 4}}, big.NewInt(3)); e != nil {
 			t.Fatal(e)
 		}
 		if len(d.m.TopUps) != 2 || d.m.TopUps[0].Amount.Int64() != 2 || d.m.TopUps[1].Amount.Int64() != 1 {
@@ -211,15 +211,15 @@ func TestMixedAlreadyConfirmed(t *testing.T) {
 	}
 	raw := rpc.DialInProc(server)
 	defer raw.Close()
-	d := mixedInit{ctx: context.Background(), ec: ethclient.NewClient(raw), limit: big.NewInt(1), reserve: big.NewInt(1), m: mixedManifest{Reserved: new(big.Int)}}
-	if a, e := d.confirm("fund", step, tx, true); e != nil || a != to || d.m.Reserved.Sign() != 0 {
+	d := mixedInit{ec: ethclient.NewClient(raw), limit: big.NewInt(1), reserve: big.NewInt(1), m: mixedManifest{Reserved: new(big.Int)}}
+	if a, e := d.confirm(context.Background(), "fund", step, tx, true); e != nil || a != to || d.m.Reserved.Sign() != 0 {
 		t.Fatal("did not reuse confirmed step", a, e)
 	}
 	step.Hash = common.Hash{}
-	if _, e := d.confirm("fund", step, tx, true); e == nil {
+	if _, e := d.confirm(context.Background(), "fund", step, tx, true); e == nil {
 		t.Fatal("journal mismatch ignored")
 	}
-	if _, e := d.confirm("fund", step, tx, false); e == nil || !strings.Contains(e.Error(), "initLimit") {
+	if _, e := d.confirm(context.Background(), "fund", step, tx, false); e == nil || !strings.Contains(e.Error(), "initLimit") {
 		t.Fatal("budget ignored", e)
 	}
 }
@@ -301,7 +301,7 @@ func TestOnlyMLDSASmoke(t *testing.T) {
 		}
 	}
 	d := mixedInit{m: mixedManifest{MLOnly: true}}
-	if err = d.fund(nil); err != nil {
+	if err = d.fund(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, k := range []int{stabilityAMM, stabilityERC20, stabilitySLH, stabilityFreeTransfer, stabilityFreeApprove} {

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Exercise real ERC20/v4 contracts plus an exact-input PQ precompile double on local Anvil."""
 import argparse
+from stability_paths import BINARY, binary_path, local_directory, local_port
 import json
 import os
-from pathlib import Path
 import re
 import signal
 import socket
@@ -12,13 +12,15 @@ import time
 import urllib.request
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--binary', required=True)
-parser.add_argument('--output', required=True)
-parser.add_argument('--port', type=int, default=18596)
+parser.add_argument('--binary', type=binary_path, required=True)
+parser.add_argument('--output', type=local_directory, required=True)
+parser.add_argument('--port', type=local_port, default=18596)
 args = parser.parse_args()
-binary = str(Path(args.binary).resolve())
-work = Path(args.output).resolve()
-work.mkdir(parents=True, exist_ok=True)
+binary = str(BINARY)
+work = args.output
+work.mkdir(mode=0o700, parents=True, exist_ok=True)
+if any(path.is_symlink() for path in work.rglob('*')):
+    parser.error('local test directory must not contain symlinks')
 url = f'http://127.0.0.1:{args.port}'
 
 def rpc(method, params):

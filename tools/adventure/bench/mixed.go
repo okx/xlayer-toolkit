@@ -41,6 +41,28 @@ type mixedConfig struct {
 }
 
 func (c *mixedConfig) validate(b *utils.TransferConfig, raw []byte) error {
+	if err := c.validateInputs(b, raw); err != nil {
+		return err
+	}
+	if err := c.validateMix(); err != nil {
+		return err
+	}
+	if b.Concurrency < 0 || b.Concurrency > 64 {
+		return errors.New("testnet concurrency must be between 1 and 64 when set")
+	}
+	if b.Concurrency == 0 {
+		b.Concurrency = 1
+	}
+	c.batch = min(b.MaxBatchSize, testnetBatchLimit)
+	b.Rpc = []string{os.Getenv("XLAYER_TESTNET_RPC")}
+	u, e := url.Parse(b.Rpc[0])
+	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" {
+		return errors.New("set XLAYER_TESTNET_RPC to an HTTP(S) endpoint without credentials or query")
+	}
+	return nil
+}
+
+func (c *mixedConfig) validateInputs(b *utils.TransferConfig, raw []byte) error {
 	if c.AccountSource == "" {
 		c.AccountSource = "generated"
 	}
@@ -64,6 +86,10 @@ func (c *mixedConfig) validate(b *utils.TransferConfig, raw []byte) error {
 		}
 	}
 	c.reserve, _ = parseAmountWithETH(c.L1Reserve)
+	return nil
+}
+
+func (c *mixedConfig) validateMix() error {
 	total := 0
 	for name, n := range c.Mix {
 		found := false
@@ -80,18 +106,6 @@ func (c *mixedConfig) validate(b *utils.TransferConfig, raw []byte) error {
 	}
 	if total == 0 {
 		return errors.New("empty testnet mix")
-	}
-	if b.Concurrency < 0 || b.Concurrency > 64 {
-		return errors.New("testnet concurrency must be between 1 and 64 when set")
-	}
-	if b.Concurrency == 0 {
-		b.Concurrency = 1
-	}
-	c.batch = min(b.MaxBatchSize, testnetBatchLimit)
-	b.Rpc = []string{os.Getenv("XLAYER_TESTNET_RPC")}
-	u, e := url.Parse(b.Rpc[0])
-	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" {
-		return errors.New("set XLAYER_TESTNET_RPC to an HTTP(S) endpoint without credentials or query")
 	}
 	return nil
 }
@@ -207,6 +221,7 @@ func (w *stabilityWorkload) loadFree(b utils.TransferConfig) error {
 	}
 	return nil
 }
+
 func validMixedAddress(s string) bool {
 	return common.IsHexAddress(s) && common.HexToAddress(s) != (common.Address{})
 }
@@ -230,26 +245,33 @@ func checkFree(ctx context.Context, ec *ethclient.Client, w *stabilityWorkload) 
 		if t.data == nil {
 			continue
 		}
-		query, e := contract.Pack("getGaslessAllowance", t.to, t.data[:36])
-		if e != nil {
-			return e
+		if err := checkFreeCall(ctx, ec, w.accounts[0].address, whitelist, contract, t); err != nil {
+			return err
 		}
-		result, e := ec.CallContract(ctx, ethereum.CallMsg{To: &whitelist, Data: query}, nil)
-		if e != nil {
-			return fmt.Errorf("cannot query whitelist for %s", stabilityNames[t.kind])
-		}
-		values, e := contract.Unpack("getGaslessAllowance", result)
-		if e != nil || len(values) != 2 || !values[0].(bool) || values[1].(uint64) < t.gas {
-			return fmt.Errorf("whitelist does not permit %s at gas %d", stabilityNames[t.kind], t.gas)
-		}
-		code, e := ec.CodeAt(ctx, t.to, nil)
-		if e != nil || len(code) == 0 {
-			return errors.New("gasless token unavailable")
-		}
-		out, e := ec.CallContract(ctx, ethereum.CallMsg{From: w.accounts[0].address, To: &t.to, Data: t.data, Gas: t.gas, GasPrice: new(big.Int)}, nil)
-		if e != nil || len(out) != 32 || new(big.Int).SetBytes(out).Cmp(big.NewInt(1)) != 0 {
-			return fmt.Errorf("%s simulation failed", stabilityNames[t.kind])
-		}
+	}
+	return nil
+}
+
+func checkFreeCall(ctx context.Context, ec *ethclient.Client, sender, whitelist common.Address, contract abi.ABI, t stabilityTemplate) error {
+	query, e := contract.Pack("getGaslessAllowance", t.to, t.data[:36])
+	if e != nil {
+		return e
+	}
+	result, e := ec.CallContract(ctx, ethereum.CallMsg{To: &whitelist, Data: query}, nil)
+	if e != nil {
+		return fmt.Errorf("cannot query whitelist for %s", stabilityNames[t.kind])
+	}
+	values, e := contract.Unpack("getGaslessAllowance", result)
+	if e != nil || len(values) != 2 || !values[0].(bool) || values[1].(uint64) < t.gas {
+		return fmt.Errorf("whitelist does not permit %s at gas %d", stabilityNames[t.kind], t.gas)
+	}
+	code, e := ec.CodeAt(ctx, t.to, nil)
+	if e != nil || len(code) == 0 {
+		return errors.New("gasless token unavailable")
+	}
+	out, e := ec.CallContract(ctx, ethereum.CallMsg{From: sender, To: &t.to, Data: t.data, Gas: t.gas, GasPrice: new(big.Int)}, nil)
+	if e != nil || len(out) != 32 || new(big.Int).SetBytes(out).Cmp(big.NewInt(1)) != 0 {
+		return fmt.Errorf("%s simulation failed", stabilityNames[t.kind])
 	}
 	return nil
 }
@@ -298,6 +320,7 @@ func (r *stabilityRunner) saveMixedPending() error {
 	}
 	return writeMixed(path, pending)
 }
+
 func (r *stabilityRunner) checkMixedPending(ctx context.Context) error {
 	data, e := os.ReadFile(pendingPath)
 	if os.IsNotExist(e) {

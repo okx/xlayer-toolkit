@@ -20,6 +20,7 @@ type latencyHistogram map[int64]uint64
 func (h latencyHistogram) record(seconds float64) {
 	h[int64(math.Ceil(seconds*1000))]++
 }
+
 func (h latencyHistogram) percentiles() (*float64, *float64) {
 	if len(h) == 0 {
 		return nil, nil
@@ -82,6 +83,7 @@ func businessCounts(counts []stabilityCount) stabilityCount {
 	}
 	return sum
 }
+
 func ratio(n, d float64) *float64 {
 	if d == 0 {
 		return nil
@@ -89,6 +91,7 @@ func ratio(n, d float64) *float64 {
 	x := n / d
 	return &x
 }
+
 func (s *stabilitySummary) calculate(counts []stabilityCount) {
 	s.stabilityCount = businessCounts(counts)
 	s.ByKind = make(map[string]stabilityCount)
@@ -120,6 +123,7 @@ func metric(v *float64, unit string) string {
 	}
 	return fmt.Sprintf("%.3f%s", *v, unit)
 }
+
 func (s stabilitySummary) printTo(w io.Writer) {
 	var kinds []string
 	for k := range s.ByKind {
@@ -131,6 +135,7 @@ func (s stabilitySummary) printTo(w io.Writer) {
 	fmt.Fprintf(w, "\n========== Benchmark Summary ==========\nStatus          %s\nWorkload        %s\nDuration        %.2fs (sending %.2fs)\nTarget TPS      %.2f\nSubmitted TPS   %.2f\nConfirmed TPS   %.2f\nSubmitted       %d\nSuccessful      %d\nFailed          %d\nPending         %d\nSuccess rate    %s (resolved)\nAvg latency     %s\nP95 latency     %s\nP99 latency     %s\nMax latency     %.3fs\nAvg gas used    %s\nTotal gas used  %d\nRPC pauses      %d\n=======================================\n",
 		s.Status, strings.Join(kinds, ", "), s.Duration, s.SendDuration, s.Target, s.SubmittedTPS, s.ConfirmedTPS, s.Submitted, s.Successful, s.Failed, s.Pending, metric(s.SuccessRate, "%"), metric(s.AvgLatency, "s"), metric(s.P95, "s"), metric(s.P99, "s"), s.MaxLatencySeconds, metric(s.AvgGas, ""), s.GasUsed, s.RPCPauses)
 }
+
 func (s stabilitySummary) publish(dir string) error {
 	s.printTo(os.Stdout)
 	return writeMixed(filepath.Join(dir, "summary.json"), s)
@@ -194,6 +199,11 @@ func (r *summaryReader) consume(e summaryEvent) error {
 			return errors.New("inconsistent metrics counters")
 		}
 	}
+	r.applySnapshot(e)
+	return nil
+}
+
+func (r *summaryReader) applySnapshot(e summaryEvent) {
 	s := &r.summary
 	if !e.Started.IsZero() {
 		s.Started = e.Started
@@ -220,8 +230,8 @@ func (r *summaryReader) consume(e summaryEvent) error {
 			}
 		}
 	}
-	return nil
 }
+
 func (r *summaryReader) read(in io.Reader) error {
 	b := bufio.NewReader(in)
 	for {
@@ -230,14 +240,7 @@ func (r *summaryReader) read(in io.Reader) error {
 			return err
 		}
 		if len(line) > 0 {
-			var event summaryEvent
-			if e := json.Unmarshal(line, &event); e != nil {
-				if err == io.EOF {
-					return nil
-				} // interrupted final write
-				return errors.New("malformed metrics record")
-			}
-			if e := r.consume(event); e != nil {
+			if e := r.consumeLine(line, err == io.EOF); e != nil {
 				return e
 			}
 		}
@@ -295,4 +298,15 @@ func (r *stabilityRunner) logSnapshot(event map[string]interface{}) error {
 	event["p95LatencySeconds"] = s.P95
 	event["p99LatencySeconds"] = s.P99
 	return r.log.Write(event)
+}
+
+func (r *summaryReader) consumeLine(line []byte, last bool) error {
+	var event summaryEvent
+	if json.Unmarshal(line, &event) != nil {
+		if last {
+			return nil
+		} // Interrupted final write.
+		return errors.New("malformed metrics record")
+	}
+	return r.consume(event)
 }

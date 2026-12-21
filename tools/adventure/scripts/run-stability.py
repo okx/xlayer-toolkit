@@ -6,7 +6,7 @@ import json
 import logging
 import math
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
+from stability_paths import BINARY, binary_path, config_path, run_directory
 import shutil
 import signal
 import subprocess
@@ -15,15 +15,28 @@ import time
 import urllib.request
 
 GIB = 1 << 30
+SEQUENCER = 'http://127.0.0.1:8123'
+REPLICA = 'http://127.0.0.1:8223'
+METRICS = 'http://127.0.0.1:17300/metrics'
+PPROF = 'http://127.0.0.1:16060'
 
 
-def heads(url):
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+LOCAL_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
+def heads(replica):
+    url = REPLICA if replica else SEQUENCER
     tags = ['latest', 'safe', 'finalized']
     request = urllib.request.Request(url, data=json.dumps([
         dict(jsonrpc='2.0', id=i, method='eth_getBlockByNumber', params=[tag, False])
         for i, tag in enumerate(tags)
     ]).encode(), headers={'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=5) as response:
+    with LOCAL_HTTP.open(request, timeout=5) as response:
         replies = json.load(response)
     result = {}
     for reply in replies:
@@ -41,9 +54,9 @@ def command(*args, timeout=10):
         return {'error': str(error)}
 
 
-def batcher_metrics(url):
+def batcher_metrics():
     values = {}
-    with urllib.request.urlopen(url, timeout=5) as response:
+    with LOCAL_HTTP.open(METRICS, timeout=5) as response:
         for raw in response:
             line = raw.decode('utf-8').strip()
             if not line or line.startswith('#'):
@@ -64,13 +77,13 @@ def batcher_metrics(url):
     return values
 
 
-def save_heap(base_url, out):
+def save_heap(out):
     # No forced GC: preserve normal GC behavior during periodic observations.
     path = out / ('batcher-heap-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + '.pb.gz')
     temporary = path.with_suffix(path.suffix + '.partial')
     try:
-        with urllib.request.urlopen(base_url.rstrip('/') + '/debug/pprof/heap', timeout=30) as response:
-            with temporary.open('wb') as stream:
+        with LOCAL_HTTP.open(PPROF + '/debug/pprof/heap', timeout=30) as response:
+            with temporary.open('xb') as stream:
                 size = 0
                 while True:
                     data = response.read(1 << 20)
@@ -98,14 +111,14 @@ def save_heap(base_url, out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('-f', '--config', required=True)
-    parser.add_argument('--output', required=True)
-    parser.add_argument('--binary', default='./adventure')
-    parser.add_argument('--replica-rpc', default='http://127.0.0.1:8223')
+    parser.add_argument('-f', '--config', type=config_path, required=True)
+    parser.add_argument('--output', type=run_directory, required=True)
+    parser.add_argument('--binary', type=binary_path, default='./adventure')
+    parser.add_argument('--replica-rpc', choices=[REPLICA], default=REPLICA)
     parser.add_argument('--interval', type=float, default=15)
     parser.add_argument('--min-free-gib', type=float, default=10)
-    parser.add_argument('--batcher-metrics-url', help='Optional batcher /metrics URL; enables Go memory collection')
-    parser.add_argument('--batcher-pprof-url', help='Optional pprof base URL, e.g. http://127.0.0.1:16060')
+    parser.add_argument('--batcher-metrics-url', choices=[METRICS], help='Optional batcher /metrics URL; enables Go memory collection')
+    parser.add_argument('--batcher-pprof-url', choices=[PPROF], help='Optional pprof base URL, e.g. http://127.0.0.1:16060')
     parser.add_argument('--batcher-max-rss-gib', type=float, default=0,
                         help='At this RSS, stop load, capture heap, then stop op-batcher; 0 disables')
     parser.add_argument('--heap-interval', type=float, default=300)
@@ -121,12 +134,16 @@ def main():
         parser.error('batcher pprof and RSS protection require --batcher-metrics-url')
     if not all(math.isfinite(x) for x in (args.interval, args.min_free_gib, args.batcher_max_rss_gib, args.heap_interval, args.heap_growth_gib)):
         parser.error('numeric settings must be finite')
-    config = json.loads(Path(args.config).read_text())
-    out = Path(args.output).resolve()
+    config = json.loads(args.config.read_text())
+    if config.get('rpc') != [SEQUENCER]:
+        parser.error('the local supervisor requires the devnet sequencer on port 8123')
+    out = args.output
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
     # One wrapper per output directory. The child separately locks its signing-key file.
     import fcntl
-    with (out / 'supervisor.lock').open('w') as lock:
+    if any(path.is_symlink() for path in out.iterdir()):
+        parser.error('output directory must not contain symlinks')
+    with (out / 'supervisor.lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -139,11 +156,11 @@ def main():
         def emit(event, **data):
             logger.info(json.dumps(dict(time=datetime.now(timezone.utc).isoformat(), event=event, **data)))
 
-        emit('supervisor_start', cliHelp=command(str(Path(args.binary).resolve()), 'stability-bench', '--help'),
+        emit('supervisor_start', cliHelp=command(str(BINARY), 'stability-bench', '--help'),
              commits=command('git', 'rev-parse', 'HEAD'),
              images=command('docker', 'inspect', '--format', '{{.Name}} image={{.Image}} restarts={{.RestartCount}}', 'op-reth-seq', 'op-reth-rpc', 'op-batcher'),
              flashblockOffset=command('docker', 'exec', 'op-reth-seq', 'printenv', 'FLASHBLOCK_SEND_OFFSET_MS'))
-        child = subprocess.Popen([str(Path(args.binary).resolve()), 'stability-bench', '-f', str(Path(args.config).resolve()), '--output', str(out)],
+        child = subprocess.Popen([str(BINARY), 'stability-bench', '-f', str(args.config), '--output', str(out)],
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
         stopping = threading.Event()
 
@@ -175,9 +192,9 @@ def main():
                     sample = dict(diskTotal=usage.total, diskUsed=usage.used, diskFree=usage.free,
                                   docker=command('docker', 'stats', '--no-stream', '--format', '{{json .}}', 'op-reth-seq', 'op-reth-rpc', 'op-batcher'),
                                   state=command('docker', 'inspect', '--format', '{{.Name}} status={{.State.Status}} restarts={{.RestartCount}}', 'op-reth-seq', 'op-reth-rpc', 'op-batcher'))
-                    for name, url in [('sequencer', config['rpc'][0]), ('replica', args.replica_rpc)]:
+                    for name in ('sequencer', 'replica'):
                         try:
-                            sample[name] = heads(url)
+                            sample[name] = heads(name == 'replica')
                         except Exception as error:
                             # Keep the outage visible; the generator pauses on stale RPC observations.
                             sample[name] = {'error': str(error)}
@@ -191,7 +208,7 @@ def main():
                             stop()
                     if args.batcher_metrics_url and not stopping.is_set():
                         try:
-                            values = batcher_metrics(args.batcher_metrics_url)
+                            values = batcher_metrics()
                             metrics_failures = 0
                             rss = values['process_resident_memory_bytes']
                             emit('batcher_go', values=values)
@@ -208,7 +225,7 @@ def main():
                             grew = rss - last_heap_rss >= args.heap_growth_gib * GIB
                             if args.batcher_pprof_url and (due or grew or limit_hit):
                                 try:
-                                    emit('heap_profile', **save_heap(args.batcher_pprof_url, out))
+                                    emit('heap_profile', **save_heap(out))
                                     last_heap_time, last_heap_rss = time.monotonic(), rss
                                 except Exception as error:
                                     emit('heap_profile_error', error=str(error))
