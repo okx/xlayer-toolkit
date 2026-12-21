@@ -18,7 +18,7 @@ def config_path(value):
     path = Path(value)
     root = MODULE / 'testdata'
     if (root.is_symlink() or path.parent.resolve() != root or path.is_symlink()
-            or not re.fullmatch(r'[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.json', path.name)):
+            or not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.json', path.name)):
         raise argparse.ArgumentTypeError('expected a JSON file directly under testdata')
     return root / path.name
 
@@ -31,7 +31,7 @@ def run_directory(value):
 def child_directory(root, value):
     path = Path(value)
     if (path.parent.resolve() != root or path.is_symlink()
-            or not re.fullmatch(r'[a-zA-Z0-9_-][a-zA-Z0-9_.-]*', path.name)):
+            or not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*', path.name)):
         raise argparse.ArgumentTypeError(f'expected a run directory directly under {root}')
     return root / path.name
 

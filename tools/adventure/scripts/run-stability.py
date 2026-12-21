@@ -109,6 +109,17 @@ def save_heap(out):
             temporary.unlink()
 
 
+def start_generator(config, output):
+    # Recheck the paths at launch. Each value belongs to one named Cobra flag.
+    config = config_path(config)
+    output = run_directory(output)
+    return subprocess.Popen(
+        [str(BINARY), 'stability-bench', f'--config-file={config}', f'--output={output}'],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
+        shell=False,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('-f', '--config', type=config_path, required=True)
@@ -160,8 +171,7 @@ def main():
              commits=command('git', 'rev-parse', 'HEAD'),
              images=command('docker', 'inspect', '--format', '{{.Name}} image={{.Image}} restarts={{.RestartCount}}', 'op-reth-seq', 'op-reth-rpc', 'op-batcher'),
              flashblockOffset=command('docker', 'exec', 'op-reth-seq', 'printenv', 'FLASHBLOCK_SEND_OFFSET_MS'))
-        child = subprocess.Popen([str(BINARY), 'stability-bench', '-f', str(args.config), '--output', str(out)],
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        child = start_generator(args.config, out)
         stopping = threading.Event()
 
         def stop(_signal=None, _frame=None):

@@ -40,9 +40,11 @@ def run(*command):
 # Never inject test code into an unrelated node already listening on the chosen port.
 with socket.socket() as probe:
     probe.bind(('127.0.0.1', args.port))
+    # Use the kernel-confirmed numeric port, never the original CLI token.
+    port = probe.getsockname()[1]
 
 with (work / 'anvil.log').open('w') as node_log:
-    node = subprocess.Popen(['anvil', '--port', str(args.port), '--chain-id', '195', '--hardfork', 'prague', '--gas-limit', '210000000', '--block-time', '0.2', '--silent'], stdout=node_log, stderr=node_log)
+    node = subprocess.Popen(['anvil', f'--port={port:d}', '--chain-id', '195', '--hardfork', 'prague', '--gas-limit', '210000000', '--block-time', '0.2', '--silent'], stdout=node_log, stderr=node_log)
     try:
         for _ in range(100):
             if node.poll() is not None:

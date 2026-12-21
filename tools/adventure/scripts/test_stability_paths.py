@@ -2,6 +2,7 @@ import argparse
 import importlib.util
 from pathlib import Path
 import tempfile
+import runpy
 import unittest
 from unittest.mock import patch
 
@@ -56,6 +57,38 @@ class StabilityInputs(unittest.TestCase):
                     app.main()
                 self.assertEqual(failure.exception.code, 2)
                 read.assert_not_called()
+
+    def test_generator_arguments(self):
+        app = supervisor()
+        config = paths.MODULE / 'testdata' / 'config-stability.json'
+        with tempfile.TemporaryDirectory(prefix='run dir ') as tmp, patch.dict(
+                'os.environ', {'ADVENTURE_RESULTS_ROOT': tmp}), patch.object(app.subprocess, 'Popen') as launch:
+            output = Path(tmp).resolve() / 'run-1'
+            app.start_generator(config, output)
+            argv, options = launch.call_args
+            self.assertEqual(argv[0], [str(paths.BINARY), 'stability-bench',
+                                      f'--config-file={config}', f'--output={output}'])
+            self.assertFalse(options['shell'])
+            for bad_config, bad_out in ((config.parent / '--check.json', output),
+                                        (config, output.parent / '--check'),
+                                        (config, output.parent / 'run --check')):
+                with self.assertRaises(argparse.ArgumentTypeError):
+                    app.start_generator(bad_config, bad_out)
+            launch.assert_called_once()
+
+    def test_anvil_uses_bound_port(self):
+        script = Path(__file__).with_name('test-stability-local.py')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(paths, 'local_directory', return_value=Path(tmp)), \
+                patch('socket.socket') as socket, patch('subprocess.Popen', side_effect=OSError('stop before launch')) as launch:
+            probe = socket.return_value.__enter__.return_value
+            probe.getsockname.return_value = ('127.0.0.1', 18000)
+            argv = ['test', '--binary', str(paths.BINARY), '--output', tmp, '--port', '018000']
+            with patch('sys.argv', argv), self.assertRaisesRegex(OSError, 'stop before launch'):
+                runpy.run_path(str(script), run_name='__main__')
+            probe.bind.assert_called_once_with(('127.0.0.1', 18000))
+            command = launch.call_args[0][0]
+            self.assertIn('--port=18000', command)
+            self.assertNotIn('018000', command)
 
     def test_no_redirect(self):
         handler = supervisor().NoRedirect()
