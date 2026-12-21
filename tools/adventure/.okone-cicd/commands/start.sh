@@ -1,0 +1,1 @@
+/usr/local/bin/adventure --help && sleep 999999999
