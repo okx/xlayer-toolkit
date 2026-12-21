@@ -115,4 +115,4 @@ Use the same workload and capture settings for a later candidate-fix run. A shor
 
 Add `--heap-force-gc` to the supervisor command in both newly initialized comparison runs. Each heap request then uses `heap?gc=1`, saves a `.gc.pb.gz` file, and emits a `batcher_go_after_gc` metrics sample. The original `batcher_go` event is the pre-capture sample. Forcing GC changes normal collection behavior, so compare baseline and fixed runs with this setting matched. The existing non-forced-GC run remains useful evidence but is not a matched post-GC baseline.
 
-The queue-reference candidate and its regression runner are in the optimism branch `fix/batcher-pruned-references`, documented in `docs/ai/batcher-memory-ab.md` there. A test-machine failure to build the package is not evidence that the GC regression reproduced.
+The queue-reference candidate and its regression runner are in the optimism branch `bugfix/batcher-pruned-references`, documented in `docs/ai/batcher-memory-ab.md` there. A test-machine failure to build the package is not evidence that the GC regression reproduced.
