@@ -81,6 +81,12 @@ func (c *mixedConfig) validate(b *utils.TransferConfig, raw []byte) error {
 	if total == 0 {
 		return errors.New("empty testnet mix")
 	}
+	if b.Concurrency < 0 || b.Concurrency > 64 {
+		return errors.New("testnet concurrency must be between 1 and 64 when set")
+	}
+	if b.Concurrency == 0 {
+		b.Concurrency = 1
+	}
 	c.batch = min(b.MaxBatchSize, testnetBatchLimit)
 	b.Rpc = []string{os.Getenv("XLAYER_TESTNET_RPC")}
 	u, e := url.Parse(b.Rpc[0])
@@ -286,7 +292,11 @@ func (r *stabilityRunner) saveMixedPending() error {
 	for h, p := range r.pending {
 		pending = append(pending, mixedPending{h, p.account.address, p.tx.Nonce()})
 	}
-	return writeMixed(pendingPath, pending)
+	path := r.pendingFile
+	if path == "" {
+		path = pendingPath
+	}
+	return writeMixed(path, pending)
 }
 func (r *stabilityRunner) checkMixedPending(ctx context.Context) error {
 	data, e := os.ReadFile(pendingPath)

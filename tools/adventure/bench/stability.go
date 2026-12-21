@@ -40,6 +40,10 @@ type stabilityCount struct {
 	MaxLatencySeconds float64 `json:"maxLatencySeconds"`
 }
 type stabilityRunner struct {
+	results                chan batchResult
+	outstanding            int
+	pendingFile            string
+	lastCredit             time.Time
 	summary                stabilitySummary
 	latencies              latencyHistogram
 	remaining              int
@@ -168,6 +172,7 @@ func runStability(ctx context.Context, configPath, out string, check bool) (resu
 		return nil
 	}
 	if s.Testnet != nil {
+		r.results = make(chan batchResult, base.Concurrency)
 		r.remaining = s.Testnet.MaxTx
 		r.runBudget, _ = parseAmountWithETH(s.Testnet.RunLimit)
 		var stop context.CancelFunc
@@ -176,6 +181,7 @@ func runStability(ctx context.Context, configPath, out string, check bool) (resu
 	}
 	r.summary = stabilitySummary{Started: time.Now().UTC(), Status: "running"}
 	r.latencies = make(latencyHistogram)
+	r.lastCredit = r.summary.Started
 	progress := stabilityProgress{at: r.summary.Started}
 	report := time.NewTicker(10 * time.Second)
 	defer report.Stop()
@@ -195,6 +201,11 @@ func runStability(ctx context.Context, configPath, out string, check bool) (resu
 		select {
 		case <-ctx.Done():
 			running = false
+		case result := <-r.results:
+			if e := r.finishBatch(result); e != nil {
+				runErr = e
+				running = false
+			}
 		case <-report.C:
 			progress.report(os.Stdout, time.Now(), r.counts[:r.kindCount()], r.rate)
 			if e := r.logSnapshot(map[string]interface{}{"event": "progress"}); e != nil {
@@ -219,6 +230,10 @@ func runStability(ctx context.Context, configPath, out string, check bool) (resu
 				// Stale observations must not be interpreted as an empty pool or a reason to accelerate.
 				r.lastHealthy = time.Time{}
 			} else {
+				if r.lastHealthy.IsZero() {
+					r.tokens = 0
+					r.lastCredit = time.Now()
+				}
 				r.lastHealthy = time.Now()
 			}
 		case <-ticker.C:
@@ -237,11 +252,15 @@ func runStability(ctx context.Context, configPath, out string, check bool) (resu
 				running = false
 				break
 			}
-			if time.Since(r.lastHealthy) > 5*time.Second {
-				r.tokens = 0
-				continue
+			if s.Testnet != nil {
+				r.credit(time.Now())
+			} else {
+				if time.Since(r.lastHealthy) > 5*time.Second {
+					r.tokens = 0
+					continue
+				}
+				r.tokens = math.Min(r.tokens+r.rate*.1, math.Min(500, r.rate*.2+1))
 			}
-			r.tokens = math.Min(r.tokens+r.rate*.1, math.Min(500, r.rate*.2+1))
 			c, cancel := context.WithTimeout(ctx, 10*time.Second)
 			e := r.send(c)
 			cancel()
@@ -252,6 +271,9 @@ func runStability(ctx context.Context, configPath, out string, check bool) (resu
 		}
 	}
 	r.summary.SendDuration = time.Since(r.summary.Started).Seconds()
+	if e := r.receiveBatches(true); e != nil && runErr == nil {
+		runErr = e
+	}
 	// SIGINT/SIGTERM stops new traffic but keeps receipt collection and exact-byte retries active.
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), time.Duration(s.DrainTimeoutSeconds)*time.Second)
 	defer drainCancel()
@@ -497,8 +519,15 @@ func (r *stabilityRunner) send(ctx context.Context) error {
 		budget = 500
 	}
 	if c := r.w.cfg.Testnet; c != nil {
-		budget = min(budget, c.batch, r.remaining)
+		if err := r.receiveBatches(false); err != nil {
+			return err
+		}
+		budget = min(budget, c.batch*(cap(r.results)-r.outstanding), r.remaining)
 	}
+	if budget <= 0 {
+		return nil
+	}
+	var reserved big.Int
 	var send []*stabilityPending
 	// A preparation failure must release accounts whose transactions never reached submit().
 	defer func() {
@@ -566,11 +595,11 @@ func (r *stabilityRunner) send(ctx context.Context) error {
 			if a.balance.Cmp(cost) < 0 {
 				return invariant("insufficient testnet funds for %s", a.address)
 			}
-			if r.runBudget.Cmp(cost) < 0 {
+			reserved.Add(&reserved, cost)
+			if r.runBudget.Cmp(&reserved) < 0 {
 				return invariant("runLimit reached")
 			}
-			r.runBudget.Sub(r.runBudget, cost)
-			r.remaining--
+
 		}
 		a.busy = true
 		send = append(send, p)
@@ -591,18 +620,13 @@ func (r *stabilityRunner) submit(ctx context.Context, send []*stabilityPending, 
 		}
 		batch[i] = rpc.BatchElem{Method: "eth_sendRawTransaction", Args: []interface{}{hexutil.Bytes(data)}, Result: &hashes[i]}
 		p.last = time.Now()
-		if fresh {
+		if fresh && r.runBudget == nil {
 			r.pending[p.tx.Hash()] = p
 			r.counts[p.template.kind].Submitted++
-			if r.runBudget != nil {
-				r.counts[p.template.kind].CalldataBytes += uint64(len(p.template.data))
-			}
 		}
 	}
-	if r.runBudget != nil && fresh {
-		if e := r.saveMixedPending(); e != nil {
-			return invariant("cannot journal pending transactions")
-		}
+	if r.runBudget != nil {
+		return r.dispatch(ctx, send, batch)
 	}
 	err := r.rpc.BatchCallContext(ctx, batch)
 	// A transport error may occur after acceptance. Retain the identical signed tx and its nonce.
@@ -619,18 +643,12 @@ func (r *stabilityRunner) submit(ctx context.Context, send []*stabilityPending, 
 			return invariant("RPC returned an unexpected transaction hash")
 		}
 	}
-	if firstError != "" && r.runBudget != nil {
-		return invariant("testnet RPC rejected a submission; reconcile pending hashes")
-	}
 	if firstError != "" {
 		if e := r.log.Write(map[string]interface{}{"event": "send_rejected_or_uncertain", "error": firstError}); e != nil {
 			return e
 		}
 	}
 	if err != nil {
-		if r.runBudget != nil {
-			return invariant("uncertain submission; reconciling pending transactions")
-		}
 		r.lastHealthy = time.Time{}
 		return r.log.Write(map[string]interface{}{"event": "send_uncertain", "transactions": len(send), "error": err.Error()})
 	}

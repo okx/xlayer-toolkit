@@ -1,0 +1,29 @@
+{
+  "accounts": 5000,
+  "accountOffset": "0:3000",
+  "maxBatchSize": 10,
+  "concurrency": 20,
+  "gasPriceGwei": 0.023,
+  "precompileParams": {
+    "keys": 16
+  },
+  "stability": {
+    "initialTPS": 1000,
+    "maxTPS": 1000,
+    "maxPending": 3000,
+    "drainTimeoutSeconds": 180,
+    "seed": 1,
+    "testnet": {
+      "accountSource": "generated",
+      "durationSeconds": 300,
+      "maxTransactions": 300000,
+      "fundingPerAccount": "0.002ETH",
+      "l1ReservePerTx": "0.00001ETH",
+      "initLimit": "8ETH",
+      "runLimit": "6ETH",
+      "mix": {
+        "ml-dsa-65": 1
+      }
+    }
+  }
+}

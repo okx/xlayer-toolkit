@@ -35,6 +35,32 @@
 
 已完成的混合部署可以直接使用相同账户范围和公钥数量执行 ML 单项测试。仅完成 ML 初始化的清单不能直接用于多业务压测。保留原目录，另选独立工作目录做完整初始化。测试网单批请求最多 10 条。
 
+### 100 和 1000 TPS 的并发配置
+
+| 配置文件 | 目标 TPS | 时长 | 交易上限 | 并发 RPC 上限 | 未决交易上限 |
+|---|---:|---:|---:|---:|---:|
+| `testdata/config-ml-dsa-65-100tps.json` | 100 | 300 秒 | 30,000 | 2 | 300 |
+| `testdata/config-ml-dsa-65-1000tps.json` | 1000 | 300 秒 | 300,000 | 20 | 3,000 |
+
+两档共用区间 `0:3000`。在没有旧部署的独立工作目录中，使用 100 TPS 配置运行一次 stability-init。3000 个空账户按示例共需补款 6 个原生币，另需支付部署和分发费用。不要删除旧的 20 户缓存。换档时不需要重新部署，但需要检查余额和当前气价，示例 0.023 Gwei 来自之前的测试窗口。
+
+```sh
+./adventure stability-init -f testdata/config-ml-dsa-65-100tps.json
+./adventure stability-bench -f testdata/config-ml-dsa-65-100tps.json --check
+./adventure stability-bench -f testdata/config-ml-dsa-65-100tps.json --output testdata/artifacts/ml-100
+```
+
+检查上一轮的 summary.json 和未决记录后，再单独执行高档位。
+
+```sh
+./adventure stability-bench -f testdata/config-ml-dsa-65-1000tps.json --check
+./adventure stability-bench -f testdata/config-ml-dsa-65-1000tps.json --output testdata/artifacts/ml-1000
+```
+
+顶层 `concurrency` 控制同时等待响应的提交请求数，省略或为 0 时使用 1，最大 64。`maxBatchSize` 限制每个请求的交易数，测试网最多 10 笔。`stability.maxPending` 限制已提交且尚未处理回执的交易数。以 1000 TPS 为例，正常每 100 毫秒发 10 批，每批 10 笔。20 个并发名额允许上一轮请求仍在等待响应。实际速率还受 RPC 延迟、签名速度和区块容量限制。
+
+每轮发送前，主循环统一分配账户、检查预算、写入未决快照。收到拒绝、超时或哈希不匹配后停止新提交，等已发请求返回再核对回执。通过 `go test ./bench -run '^$' -bench '^BenchmarkMixedDispatch$' -benchtime=1x` 可在本地模拟 HTTP 接收端测试发送路径，无需 RPC 或资金。该测试不包含链上执行或出块。
+
 ## 混合模式初始化和验证
 
 先核对 testdata/config-mixed.json 的金额和费率。示例按 1 Gwei 发送普通交易，每个账户原生币目标为 0.002 ETH，1499 个空账户共需 2.998 ETH，另为建池准备 1 ETH 以及部署和分发手续费。ETH 是工具的金额单位。只在测试网窗口和预算允许时执行以下第一条命令，它会广播交易。
@@ -56,7 +82,7 @@
 ./adventure stability-bench -f testdata/config-mixed.json --output testdata/artifacts/metrics
 ```
 
-- 全局固定速率取 stability.initialTPS，不能超过 maxTPS。默认 1 TPS，最多 300 秒或 300 笔。每次修改速率后独立运行，先检查上一轮结果。不要沿用独立压测的 targetTPS。每 100 毫秒最多发一批，每账户最多一笔在途，实际吞吐取决于 RPC、回执速度和账户数。
+- 全局固定速率取 stability.initialTPS，不能超过 maxTPS。默认 1 TPS，最多 300 秒或 300 笔。每次修改速率后独立运行，先检查上一轮结果。不要沿用独立压测的 targetTPS。每 100 毫秒按实际经过时间补充全局发送额度，每个账户最多有一笔交易等待回执。多个 RPC 批次共享额度。
 - testnet.mix 按笔数随机抽样，普通 ERC-20 和 AMM 各占 25%，两种 Gasless 和两种 PQ 各占 12.5%。权重为零或省略可停用该项。除纯 ML-DSA-65 模式外，初始化会准备两套 PQ、ERC-20 和 AMM。仅两种 Gasless 使用零价。
 - initLimit 和 runLimit 按每笔 value、gasLimit × gasPrice 和 l1ReservePerTx 预留。L1 预留是估计，无法保证实际总费用绝对不超限。先按环境校准。部署预算跨续跑保留，压测预算每次启动重置。压测期间不会自动补款。
 - Ctrl-C 停发并收集回执。错误、重组或区块长时间不推进也会停发。测试网不会自动重新广播压测交易。遇到未决哈希，检查清单同目录下的 mixed-1952.json.pending，核对回执与账户 nonce 后再恢复。
