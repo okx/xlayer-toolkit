@@ -130,3 +130,10 @@ The explicit `--fresh-devnet` argument authorizes creating a new chain. The help
 After the baseline completes and its evidence is saved, use the same helper with `fixed --fresh-devnet`. Reinitialize all workloads on each new chain, regenerate the config from actual deployment logs, and use a separate output directory and saved binary for each case.
 
 For controlled forced-GC observation, use `--heap-force-gc --heap-interval 300 --heap-growth-gib 1024` on both runs. The 1024 GiB growth threshold is intentionally unreachable under the 16 GiB container cap, so growth-triggered profiles do not give the two variants different forced-GC frequencies. Profiles are taken at startup, five-minute intervals, and the RSS guard. A guard-triggered final capture is an additional terminal observation, not a matched elapsed-time comparison point.
+
+
+### Resume after a non-TTY init failure
+
+The one-off init containers in `3-op-init.sh` use `docker compose run -T` so startup also works from redirected stdin. If an older checkout failed with `the input device is not a TTY` immediately after `Initializing selected Reth service`, do not rerun `make run`: L1 contracts have already been deployed.
+
+Apply the `-T` fix. Before re-entering `3-op-init.sh`, remove only the generated `.config.legacyXLayerBlock` JSON key with jq so its existing sed insertion does not duplicate it. Then run `3-op-init.sh`, `4-op-start-service.sh`, `scripts/enable-gasless.sh`, `5-run-op-succinct.sh`, and `6-run-kailua.sh` in that order. This recovery is for the failed pre-start initialization stage, not for reinitializing an active L2 node.

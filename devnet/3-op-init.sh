@@ -171,7 +171,7 @@ echo "🔧 Setting up System Config Parameters..."
 initialize_geth_service() {
     local service="$1"
     echo " 🔧 Initializing selected Geth service $service..."
-    docker compose run --no-deps --rm \
+    docker compose run -T --no-deps --rm \
       -v "$(pwd)/$CONFIG_DIR/genesis.json:/genesis.json:ro" \
       --entrypoint sh \
       "$service" \
@@ -239,11 +239,11 @@ fi
 INIT_LOG="init.log"
 if [ "$RETH_INIT_REQUIRED" = "true" ]; then
     echo " 🔧 Initializing selected Reth service $RETH_INIT_SERVICE..."
-    docker compose run --no-deps --rm --entrypoint sh "$RETH_INIT_SERVICE" \
+    docker compose run -T --no-deps --rm --entrypoint sh "$RETH_INIT_SERVICE" \
       -euc 'find /datadir -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +'
 
     if ! run_reth_init_logged "$INIT_LOG" \
-      docker compose run --no-deps --rm \
+      docker compose run -T --no-deps --rm \
         -v "$(pwd)/$CONFIG_DIR/genesis-reth.json:/genesis.json:ro" \
         --entrypoint op-reth \
         "$RETH_INIT_SERVICE" \
