@@ -1,0 +1,33 @@
+# Opt-in profiling only. Merge after docker-compose.yml and the generated cluster compose.
+# Resource caps apply only to devnet EL clients and the batcher, never mainnet containers.
+# Keep the original workload, compression and Go GC settings for the first observation.
+x-profile-logging: &profile-logging
+  driver: json-file
+  options:
+    max-size: "100m"
+    max-file: "10"
+services:
+  op-batcher:
+    mem_limit: 16g
+    memswap_limit: 16g
+    environment:
+      OP_BATCHER_METRICS_ENABLED: "true"
+      OP_BATCHER_METRICS_ADDR: "0.0.0.0"
+      OP_BATCHER_METRICS_PORT: "7300"
+      OP_BATCHER_PPROF_ENABLED: "true"
+      OP_BATCHER_PPROF_ADDR: "0.0.0.0"
+      OP_BATCHER_PPROF_PORT: "6060"
+    ports:
+      - "127.0.0.1:17300:7300"
+      - "127.0.0.1:16060:6060"
+    logging: *profile-logging
+  op-reth-seq:
+    logging: *profile-logging
+    environment:
+      FLASHBLOCK_SEND_OFFSET_MS: "-100"
+    mem_limit: 16g
+    memswap_limit: 16g
+  op-reth-rpc:
+    logging: *profile-logging
+    mem_limit: 16g
+    memswap_limit: 16g

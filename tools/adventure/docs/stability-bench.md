@@ -138,3 +138,5 @@ python3 scripts/test-stability-local.py \
 ```
 
 The integration check requires `anvil` and `cast` on `PATH`. It deploys real ERC20 and v4 contracts on a separate local chain. It injects an exact-input PQ precompile test double, then checks three workload types, automatic native refill, graceful drain, and restart. It does not validate real precompile execution performance or four-day stability.
+
+For the batcher OOM investigation, use [the batcher memory capture procedure](batcher-memory-capture.md). It enables opt-in Go metrics, heap captures, component failure detection, and a separate batcher RSS stop threshold.
