@@ -116,3 +116,17 @@ Use the same workload and capture settings for a later candidate-fix run. A shor
 Add `--heap-force-gc` to the supervisor command in both newly initialized comparison runs. Each heap request then uses `heap?gc=1`, saves a `.gc.pb.gz` file, and emits a `batcher_go_after_gc` metrics sample. The original `batcher_go` event is the pre-capture sample. Forcing GC changes normal collection behavior, so compare baseline and fixed runs with this setting matched. The existing non-forced-GC run remains useful evidence but is not a matched post-GC baseline.
 
 The queue-reference candidate and its regression runner are in the optimism branch `feature/xlop-1376-batcher`, documented in `docs/ai/batcher-memory-ab.md` there. A test-machine failure to build the package is not evidence that the GC regression reproduced.
+
+## Start matched baseline and fixed devnets
+
+After building `op-stack:batcher-ab-baseline` and `op-stack:batcher-ab-fixed`, run from `devnet`:
+
+```bash
+bash scripts/rerun-batcher-ab.sh baseline --fresh-devnet
+```
+
+The explicit `--fresh-devnet` argument authorizes creating a new chain. The helper first requires the generator to have exited, saves configuration and container evidence, stops only the devnet compose project, then moves the old L1/L2 state into a snapshot directory next to the toolkit checkout. It leaves the previous benchmark result directory intact. It selects only the batcher image through a compose override and skips node image rebuilds. It never operates on mainnet containers. The backup contains private configuration; do not publish it.
+
+After the baseline completes and its evidence is saved, use the same helper with `fixed --fresh-devnet`. Reinitialize all workloads on each new chain, regenerate the config from actual deployment logs, and use a separate output directory and saved binary for each case.
+
+For controlled forced-GC observation, use `--heap-force-gc --heap-interval 300 --heap-growth-gib 1024` on both runs. The 1024 GiB growth threshold is intentionally unreachable under the 16 GiB container cap, so growth-triggered profiles do not give the two variants different forced-GC frequencies. Profiles are taken at startup, five-minute intervals, and the RSS guard. A guard-triggered final capture is an additional terminal observation, not a matched elapsed-time comparison point.

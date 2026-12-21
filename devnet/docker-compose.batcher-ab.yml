@@ -1,0 +1,5 @@
+# Merge after the base, cluster and profiling compose files.
+# Keep OP_STACK_IMAGE_TAG unchanged so consensus clients use their original image.
+services:
+  op-batcher:
+    image: ${BATCHER_AB_IMAGE:?set BATCHER_AB_IMAGE to the selected local batcher image}
