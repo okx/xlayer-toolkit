@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -16,6 +19,8 @@ func init() {
 }
 
 const (
+	configHelp     = "Path to the benchmark configuration file"
+	configRequired = "Error: Config file (-f) is required"
 	FlagConfigFile = "config-file"
 	FlagContract   = "contract"
 	FlagScenario   = "scenario"
@@ -29,6 +34,10 @@ var (
 	gaslessScenario string
 	routerAddr      string
 	tokenAddr       string
+	schemeFlag      string
+	pqCount         int
+	pqKeys          int
+	pqOut           string
 )
 
 func main() {
@@ -39,6 +48,9 @@ func main() {
 	}
 
 	rootCmd.AddCommand(
+		stabilityInitCmd(),
+		stabilityBenchCmd(),
+		stabilitySummaryCmd(),
 		erc20InitCmd(),
 		erc20BenchCmd(),
 		uniInitCmd(),
@@ -53,6 +65,10 @@ func main() {
 		IOBenchCmd(),
 		FibBenchCmd(),
 		CreateBenchCmd(),
+		pqVectorsCmd(),
+		precompileInitCmd(),
+		precompileBenchCmd(),
+		precompileStatusCmd(),
 	)
 
 	if err := rootCmd.Execute(); err != nil {
@@ -76,7 +92,7 @@ Example:
 		Args: cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 			if err := bench.UniInit(args[0], configPath); err != nil {
@@ -86,7 +102,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 	return cmd
 }
 
@@ -101,7 +117,7 @@ Example:
   adventure uni-bench -f ./testdata/config.json --router 0xRouter --token 0xToken`,
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 			if routerAddr == "" {
@@ -119,7 +135,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 	cmd.Flags().StringVar(&routerAddr, FlagRouter, "", "Uniswap v4 swap router address from uni-init")
 	cmd.Flags().StringVar(&tokenAddr, FlagToken, "", "ERC20 address from uni-init")
 	return cmd
@@ -135,7 +151,7 @@ Example:
 		Args: cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 
@@ -146,7 +162,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 
 	return cmd
 }
@@ -161,7 +177,7 @@ Example:
   adventure io-bench -f ./testdata/config.json.`,
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 
@@ -172,7 +188,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 	return cmd
 }
 
@@ -186,7 +202,7 @@ Example:
   adventure fib-bench -f ./testdata/config.json.`,
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 
@@ -197,7 +213,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 	return cmd
 }
 
@@ -212,7 +228,7 @@ Example:
   adventure create-bench -f ./testdata/config.json.`,
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 
@@ -223,7 +239,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 	return cmd
 }
 
@@ -240,7 +256,7 @@ Example:
 		Args: cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 
@@ -251,7 +267,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 
 	return cmd
 }
@@ -266,7 +282,7 @@ Example:
   adventure erc20-bench -f ./testdata/config.json --contract 0x1234...`,
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 			if contractAddr == "" {
@@ -281,7 +297,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 	cmd.Flags().StringVar(&contractAddr, FlagContract, "", "ERC20 contract address")
 
 	return cmd
@@ -302,7 +318,7 @@ Example:
   adventure gasless-init -f ./testdata/config.json`,
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 
@@ -313,7 +329,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 
 	return cmd
 }
@@ -333,7 +349,7 @@ Example:
   adventure gasless-bench -f ./testdata/config.json --scenario transfer --contract 0x1234...`,
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 
@@ -344,7 +360,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 	cmd.Flags().StringVar(&contractAddr, FlagContract, "", "ERC20 address override for both approve/transfer tokens (devnet)")
 	cmd.Flags().StringVar(&gaslessScenario, FlagScenario, "transfer", "Gasless scenario: approve | transfer")
 
@@ -366,7 +382,7 @@ Example:
 		Args: cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 
@@ -377,7 +393,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 
 	return cmd
 }
@@ -397,7 +413,7 @@ Example:
   adventure hybrid-bench -f ./testdata/config.json --contract 0x1234...`,
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 
@@ -408,7 +424,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 	cmd.Flags().StringVar(&contractAddr, FlagContract, "", "ERC20 token override (devnet); defaults to config tokenTransfer")
 
 	return cmd
@@ -427,7 +443,7 @@ Example:
 		Args: cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 
@@ -438,7 +454,7 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 
 	return cmd
 }
@@ -453,7 +469,7 @@ Example:
   adventure native-bench -f ./testdata/config.json`,
 		Run: func(cmd *cobra.Command, args []string) {
 			if configPath == "" {
-				fmt.Println("Error: Config file (-f) is required")
+				fmt.Println(configRequired)
 				os.Exit(1)
 			}
 
@@ -464,7 +480,142 @@ Example:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", "Path to the benchmark configuration file")
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
 
+	return cmd
+}
+
+func pqVectorsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "pq-vectors",
+		Short: "Generate signed ML-DSA-65 / SLH-DSA vectors for the precompile benchmark",
+		Long: `Sign deterministic test vectors with the xlayer-sdk Go PQC SDK and write them to
+testdata/pq-vectors-<scheme>.json (or --out). Every vector is verified before it is written.
+
+Example:
+  adventure pq-vectors --scheme slh-dsa --count 16`,
+		Args: cobra.NoArgs,
+		Run: func(cmd *cobra.Command, args []string) {
+			if err := bench.GeneratePQVectors(schemeFlag, pqCount, pqOut); err != nil {
+				fmt.Printf("pq-vectors failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVar(&schemeFlag, "scheme", "ml-dsa", "Signature scheme: ml-dsa or slh-dsa")
+	cmd.Flags().IntVar(&pqCount, "count", 16, "Number of keys/vectors to generate")
+	cmd.Flags().StringVar(&pqOut, "out", "", "Output file (default testdata/pq-vectors-<scheme>.json)")
+	return cmd
+}
+
+func precompileInitCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "precompile-init <amount>",
+		Short: "Prepare the ML-DSA / SLH-DSA precompile benchmark",
+		Long: `Check the PQ precompile is live, fund the bench accounts, deploy PQAccount and register keys.
+Signs the vectors itself with the xlayer-sdk Go PQC SDK; no vector file is needed.
+
+Example:
+  adventure precompile-init 10ETH --scheme ml-dsa -f ./testdata/config.json`,
+		Args: cobra.ExactArgs(1),
+		Run: func(cmd *cobra.Command, args []string) {
+			if configPath == "" {
+				fmt.Println(configRequired)
+				os.Exit(1)
+			}
+			if err := bench.PrecompileInit(args[0], configPath, schemeFlag, pqKeys); err != nil {
+				fmt.Printf("precompile initialization failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
+	cmd.Flags().StringVar(&schemeFlag, "scheme", "", "Signature scheme: ml-dsa or slh-dsa (default: precompileParams.scheme)")
+	cmd.Flags().IntVar(&pqKeys, "keys", 0, "Number of PQ keys to register (default: precompileParams.keys, else 16)")
+	return cmd
+}
+
+func precompileBenchCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "precompile-bench",
+		Short: "Stress test the ML-DSA / SLH-DSA precompile through the PQAccount contract",
+		Long: `Send PQAccount verification txs, each verifying a post-quantum signature via the precompile.
+
+Example:
+  adventure precompile-bench --scheme slh-dsa -f ./testdata/config.json`,
+		Run: func(cmd *cobra.Command, args []string) {
+			if configPath == "" {
+				fmt.Println(configRequired)
+				os.Exit(1)
+			}
+			if err := bench.PrecompileBench(configPath, schemeFlag); err != nil {
+				fmt.Printf("precompile benchmark failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
+	cmd.Flags().StringVar(&schemeFlag, "scheme", "", "Signature scheme: ml-dsa or slh-dsa (default: precompileParams.scheme)")
+	return cmd
+}
+
+func precompileStatusCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "precompile-status",
+		Short: "Show how many PQ signatures PQAccount has verified on-chain",
+		Run: func(cmd *cobra.Command, args []string) {
+			if configPath == "" {
+				fmt.Println(configRequired)
+				os.Exit(1)
+			}
+			if err := bench.PrecompileStatus(configPath); err != nil {
+				fmt.Printf("precompile status failed: %v\n", err)
+				os.Exit(1)
+			}
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, FlagConfigFile, "f", "", configHelp)
+	return cmd
+}
+
+func stabilityInitCmd() *cobra.Command {
+	var config string
+	cmd := &cobra.Command{Use: "stability-init", Short: "Provision the mixed testnet workload and resume its deployment journal", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return bench.StabilityInit(ctx, config)
+	}}
+	cmd.Flags().StringVarP(&config, FlagConfigFile, "f", "", "Mixed testnet JSON")
+	_ = cmd.MarkFlagRequired(FlagConfigFile)
+	return cmd
+}
+func stabilitySummaryCmd() *cobra.Command {
+	var dir string
+	cmd := &cobra.Command{Use: "stability-summary", Short: "Rebuild summary.json from the latest stability metrics session (offline)", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error { return bench.StabilitySummary(dir) }}
+	cmd.Flags().StringVar(&dir, "output", "", "Directory containing metrics-*.jsonl")
+	_ = cmd.MarkFlagRequired("output")
+	return cmd
+}
+
+func stabilityBenchCmd() *cobra.Command {
+	var check bool
+	var config, output string
+	cmd := &cobra.Command{
+		Use:   "stability-bench",
+		Short: "Run mixed stability traffic on devnet or a bounded testnet session",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			if check {
+				return bench.StabilityCheck(ctx, config)
+			}
+			return bench.StabilityBench(ctx, config, output)
+		},
+	}
+	cmd.Flags().StringVarP(&config, FlagConfigFile, "f", "", "Benchmark JSON including stability settings")
+	cmd.Flags().BoolVar(&check, "check", false, "Read-only testnet preflight")
+	cmd.Flags().StringVar(&output, "output", "testdata/artifacts/metrics", "Directory for rotated JSONL metrics")
+	_ = cmd.MarkFlagRequired(FlagConfigFile)
 	return cmd
 }

@@ -1,0 +1,13 @@
+# Allow only build inputs. Keep all testdata, run logs and local binaries out.
+**
+!go.mod
+!go.sum
+!main.go
+!bench/*.go
+!bench/artifacts/uniswap/*.json
+!utils/*.go
+!third_party/xlayer-sdk/pqc/go/go.mod
+!third_party/xlayer-sdk/pqc/go/go.sum
+!third_party/xlayer-sdk/pqc/go/mldsa/*.go
+!third_party/xlayer-sdk/pqc/go/slhdsa/*.go
+**/*_test.go

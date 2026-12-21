@@ -1,0 +1,24 @@
+{
+  "rpc": ["http://127.0.0.1:8123"],
+  "accounts": 5000,
+  "accountOffset": "",
+  "senderPrivateKey": "",
+  "gasPriceGwei": 1,
+  "precompileParams": {"scheme": "ml-dsa", "keys": 16, "invalidRatio": 0},
+  "stability": {
+    "erc20": "0x1f5466599D672402C804cc80c676B0b49c8bBC13",
+    "router": "0x36dE29DB57062A583436Ae071e141404dFE2311C",
+    "token": "0x5f13675d4Dac3a066926CB41a61067CB2F34B4A7",
+    "manager": "0xeA79e7b411042dEc0C4D1F0f16821a15012ff1Bb",
+    "targetUtilization": 0.5,
+    "windowBlocks": 30,
+    "weights": [1, 1, 1],
+    "seed": 20261218,
+    "initialTPS": 500,
+    "maxTPS": 3000,
+    "maxPending": 2000,
+    "minBalance": "0.1ETH",
+    "refillBalance": "1ETH",
+    "drainTimeoutSeconds": 300
+  }
+}

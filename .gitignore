@@ -54,3 +54,7 @@ tools/flashblocks-monitoring/flashblocks-monitor
 
 local
 **/node_modules
+
+# Stability-run local credentials and Python caches
+tools/adventure/testdata/config-stability.json
+tools/adventure/scripts/__pycache__/

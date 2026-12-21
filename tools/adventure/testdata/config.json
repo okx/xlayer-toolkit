@@ -14,6 +14,11 @@
   "tokenApprove": "0x8464135c8F25Da09e49BC8782676a84730C318bC",
   "approveSpender": "0x203B9aD06aeb929427E233587F0020661dd23B11",
   "tokenTransfer": "0x8464135c8F25Da09e49BC8782676a84730C318bC",
+  "precompileParams": {
+    "scheme": "ml-dsa",
+    "invalidRatio": 0,
+    "keys": 16
+  },
   "simulatorParams": {
     "simulatorConfig": {
       "load_accounts": 12,

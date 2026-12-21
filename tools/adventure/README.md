@@ -4,6 +4,34 @@
 
 Adventure is a stress testing tool for X Layer (Optimism L2), using **20,000 accounts** for concurrent ERC20 token and native token transfer benchmarks to evaluate chain performance and stability.
 
+## Docker
+
+From the repository root, run the following commands on the build host. The script initializes the pinned PQ SDK submodule if missing. It builds an image without pushing it.
+
+```bash
+cd tools/adventure
+./.okone-cicd/compile/build.sh
+docker run --rm adventure:local --help
+```
+
+To choose a tag and target architecture, run `./.okone-cicd/compile/build.sh adventure:amd64 --platform linux/amd64` or `./.okone-cicd/compile/build.sh adventure:arm64 --platform linux/arm64`. Cross-platform builds require a builder capable of running the target architecture. The image builds Adventure with CGO and includes OpenSSL for testnet account generation.
+
+The script forwards optional `BUILDER_IMAGE` and `RUNTIME_IMAGE` environment variables as Docker build arguments. They default to `golang:1.25-alpine` and `alpine:3.23`. Use Alpine-compatible replacements because both stages install packages with `apk`. The builder also needs the Go toolchain.
+
+The build context excludes testdata. Mount the selected config read-only and persist the encrypted account cache, deployment journal and metrics in a separate volume. For an existing deployment, bind its original artifacts directory instead of using a new volume. The container runs as UID/GID 10001 by default. Ensure it can read the config and write to the artifacts directory.
+
+The following example assumes an **already initialized** ML-DSA deployment in the named volume and the two environment variables described in the [testnet guide](docs/mixed-testnet.md). It performs a read-only check.
+
+```bash
+docker run --rm \
+  -e XLAYER_TESTNET_RPC -e XLAYER_DEPLOYER_KEY \
+  -v "$PWD/testdata/config-ml-dsa-65.json:/app/config.json:ro" \
+  -v adventure-ml:/app/testdata/artifacts \
+  adventure:local stability-bench -f /app/config.json --check
+```
+
+For a new deployment, use the same mounts with `stability-init -f /app/config.json` after checking the account range and budget. Initialization broadcasts transactions. Keep the same volume for subsequent checks and runs. Use separate volumes for different account ranges.
+
 ## 🚀 Usage
 
 ```bash
@@ -87,6 +115,17 @@ adventure native-init 10ETH -f ./testdata/config.json
 adventure create-bench -f ./testdata/config.json
 
 
+
+# Post-quantum precompile bench (ML-DSA-65 / SLH-DSA-SHA2-128s)
+make precompile PRECOMPILE_SCHEME=ml-dsa     # or slh-dsa; PQ_KEYS=16 sets how many keys to register
+
+# Or run manually (adventure signs the vectors itself with the xlayer-sdk Go SDK; needs the submodule, see below):
+adventure precompile-init 10ETH --scheme slh-dsa --keys 16 -f ./testdata/config.json
+adventure precompile-bench --scheme slh-dsa -f ./testdata/config.json
+adventure precompile-status -f ./testdata/config.json   # signatures verified on-chain, per key
+
+# Optional: export the signed vectors as JSON
+make pq-vectors PRECOMPILE_SCHEME=slh-dsa
 ```
 
 **Notes:**
@@ -173,3 +212,46 @@ These parameters are passed to the on-chain simulator contract to shape each tra
 - **delete_storage**: Number of storage slot deletions per tx
 - **create_storage**: Number of new storage slots written per tx
 - **fib**: Fibonacci iteration count — controls CPU/compute load per tx (used by `fib-bench`)
+
+## 🔐 Post-quantum precompile bench
+
+Every tx is an ordinary EOA tx to `PQAccount` (`simulator/src/PQAccount.sol`), a minimal AA-style
+verifier: each call carries the full PQ public key in calldata, checks its registered hash, verifies a signature through the XLayer
+precompile (`0x…0100` ML-DSA-65, `0x…0101` SLH-DSA-SHA2-128s), and bumps a per-key counter.
+
+- `precompile-init` first calls each precompile directly (valid signature must return 1, tampered
+  must return 0) and aborts otherwise, so a node without the precompiles cannot produce a
+  misleading TPS number. The precompiles exist only on XLayer chain ids (195 for devnet) and are on
+  by default there; nothing needs enabling.
+- adventure signs the vectors itself, in-process, with the xlayer-sdk Go PQC SDK (`pqc/go/mldsa`,
+  `pqc/go/slhdsa`), vendored as the git submodule `third_party/xlayer-sdk`, pinned to a commit and
+  wired in through a `replace` in `go.mod`. Initialise it once with
+  `git submodule update --init tools/adventure/third_party/xlayer-sdk`. To move to a newer SDK
+  commit, check it out inside the submodule and commit the new pointer. Keys and signatures depend
+  only on the key index, so `precompile-init` (which registers public-key hashes) and
+  `precompile-bench` (which signs again) agree exactly; every vector is verified before use.
+  The number of keys comes from `--keys`, else `precompileParams.keys`, else 16 (`PQ_KEYS` in
+  the Makefile); slh-dsa supports at most 256.
+- `adventure pq-vectors` exports the same vectors as `testdata/pq-vectors-<scheme>.json`.
+- One signed digest is reused per key, with no replay protection, so every tx pays for a full
+  verification. Accounts are spread round-robin over the registered keys.
+- `precompileParams.invalidRatio` (0..1) makes that fraction of keys send a tampered signature; those
+  txs revert after paying for verification.
+- `register(id, pk)` stores only `keccak256(pk)`. Both execute methods take
+  `(uint256 id, bytes32 digest, bytes pk, bytes sig)`. Each verification reads one key-hash slot
+  and checks the supplied public key, rather than loading the full key from storage. The success
+  counter still reads and writes storage. This benchmark is not a production AA wallet: registration
+  is unrestricted, outer transactions use ECDSA, and signed digests are replayed deliberately.
+- ML-DSA-65 calldata is 5,476 bytes, including its 1,952-byte public key and 3,309-byte signature.
+  SLH-DSA calldata is 8,100 bytes. These sizes include the selector and ABI padding. Larger calldata
+  can trigger the EIP-7623 floor, so removing public-key SLOADs does not guarantee lower total gas.
+  The old storage-key gas measurements do not apply; use the new init estimate and actual receipts.
+- After updating, re-run `precompile-init` to deploy the new contract. Old
+  `testdata/artifacts/pqaccount.json` files are rejected by their missing or incompatible `format`.
+  Fresh artifacts identify `format=pubkey-calldata-v1`; `precompile-bench` and `precompile-status`
+  both use that deployment. No node image rebuild or devnet reset is needed.
+- Changing `PQAccount.sol` requires regenerating `bench/pq_account.go` (command in its header).
+
+### Continuous mixed stability test
+
+Run `adventure stability-bench` to mix ERC20, Uniswap v4, and ML-DSA-65 calldata transactions until manually stopped. The controller targets 50% block gas utilization over 30 blocks. See [the stability runbook](docs/stability-bench.md) for the existing RC deployments, configuration generation, bounded monitoring logs, native refill, shutdown, and restart procedures.
