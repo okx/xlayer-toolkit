@@ -4,6 +4,34 @@
 
 Adventure is a stress testing tool for X Layer (Optimism L2), using **20,000 accounts** for concurrent ERC20 token and native token transfer benchmarks to evaluate chain performance and stability.
 
+## Docker
+
+From the repository root, run the following commands on the build host. The script initializes the pinned PQ SDK submodule if missing. It builds an image without pushing it.
+
+```bash
+cd tools/adventure
+./.okone-cicd/compile/build.sh
+docker run --rm adventure:local --help
+```
+
+To choose a tag and target architecture, run `./.okone-cicd/compile/build.sh adventure:amd64 --platform linux/amd64` or `./.okone-cicd/compile/build.sh adventure:arm64 --platform linux/arm64`. Cross-platform builds require a builder capable of running the target architecture. The image builds Adventure with CGO and includes OpenSSL for testnet account generation.
+
+The script forwards optional `BUILDER_IMAGE` and `RUNTIME_IMAGE` environment variables as Docker build arguments. They default to `golang:1.25-alpine` and `alpine:3.23`. Use Alpine-compatible replacements because both stages install packages with `apk`. The builder also needs the Go toolchain.
+
+The build context excludes testdata. Mount the selected config read-only and persist the encrypted account cache, deployment journal and metrics in a separate volume. For an existing deployment, bind its original artifacts directory instead of using a new volume. The container runs as UID/GID 10001 by default. Ensure it can read the config and write to the artifacts directory.
+
+The following example assumes an **already initialized** ML-DSA deployment in the named volume and the two environment variables described in the [testnet guide](docs/mixed-testnet.md). It performs a read-only check.
+
+```bash
+docker run --rm \
+  -e XLAYER_TESTNET_RPC -e XLAYER_DEPLOYER_KEY \
+  -v "$PWD/testdata/config-ml-dsa-65.json:/app/config.json:ro" \
+  -v adventure-ml:/app/testdata/artifacts \
+  adventure:local stability-bench -f /app/config.json --check
+```
+
+For a new deployment, use the same mounts with `stability-init -f /app/config.json` after checking the account range and budget. Initialization broadcasts transactions. Keep the same volume for subsequent checks and runs. Use separate volumes for different account ranges.
+
 ## 🚀 Usage
 
 ```bash
