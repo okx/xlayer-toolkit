@@ -40,6 +40,8 @@ type stabilityCount struct {
 	MaxLatencySeconds float64 `json:"maxLatencySeconds"`
 }
 type stabilityRunner struct {
+	summary                stabilitySummary
+	latencies              latencyHistogram
 	remaining              int
 	runBudget              *big.Int
 	refreshAccount         int
@@ -172,6 +174,11 @@ func runStability(ctx context.Context, configPath, out string, check bool) (resu
 		ctx, stop = context.WithTimeout(ctx, time.Duration(s.Testnet.Duration)*time.Second)
 		defer stop()
 	}
+	r.summary = stabilitySummary{Started: time.Now().UTC(), Status: "running"}
+	r.latencies = make(latencyHistogram)
+	progress := stabilityProgress{at: r.summary.Started}
+	report := time.NewTicker(10 * time.Second)
+	defer report.Stop()
 	if err = l.Write(map[string]interface{}{"event": "start", "chainId": chain, "settings": s, "accounts": len(w.accounts), "startBlock": r.cursor, "pqaccount": w.pq[0].to, "kinds": stabilityNames[:r.kindCount()]}); err != nil {
 		return err
 	}
@@ -188,6 +195,12 @@ func runStability(ctx context.Context, configPath, out string, check bool) (resu
 		select {
 		case <-ctx.Done():
 			running = false
+		case <-report.C:
+			progress.report(os.Stdout, time.Now(), r.counts[:r.kindCount()], r.rate)
+			if e := r.logSnapshot(map[string]interface{}{"event": "progress"}); e != nil {
+				runErr = e
+				running = false
+			}
 		case <-poll.C:
 			c, cancel := context.WithTimeout(ctx, 10*time.Second)
 			e := r.collect(c)
@@ -198,6 +211,7 @@ func runStability(ctx context.Context, configPath, out string, check bool) (resu
 					running = false
 					break
 				}
+				r.summary.RPCPauses++
 				if err = l.Write(map[string]interface{}{"event": "rpc_pause", "error": e.Error()}); err != nil {
 					runErr = err
 					running = false
@@ -237,6 +251,7 @@ func runStability(ctx context.Context, configPath, out string, check bool) (resu
 			}
 		}
 	}
+	r.summary.SendDuration = time.Since(r.summary.Started).Seconds()
 	// SIGINT/SIGTERM stops new traffic but keeps receipt collection and exact-byte retries active.
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), time.Duration(s.DrainTimeoutSeconds)*time.Second)
 	defer drainCancel()
@@ -270,8 +285,16 @@ func runStability(ctx context.Context, configPath, out string, check bool) (resu
 	if len(r.pending) > 0 && runErr == nil {
 		runErr = fmt.Errorf("drain deadline reached with %d unresolved transactions", len(r.pending))
 	}
-	if e := l.Write(map[string]interface{}{"event": "stop", "remaining": len(r.pending), "counts": r.counts[:r.kindCount()], "error": errorString(runErr)}); e != nil && runErr == nil {
-		runErr = e
+	if e := r.logSnapshot(map[string]interface{}{"event": "stop", "remaining": len(r.pending), "error": errorString(runErr)}); e != nil {
+		runErr = errors.Join(runErr, e)
+	}
+	r.summary.Status = "completed"
+	if runErr != nil {
+		r.summary.Status = "failed"
+	}
+	r.summary.calculate(r.counts[:r.kindCount()])
+	if e := r.summary.publish(out); e != nil {
+		runErr = errors.Join(runErr, e)
 	}
 	fmt.Printf("stability-bench stopped: remaining=%d\n", len(r.pending))
 	return runErr
@@ -357,11 +380,14 @@ func (r *stabilityRunner) initialize(ctx context.Context) error {
 					batch = append(batch, rpc.BatchElem{Method: "eth_call", Args: []any{map[string]any{"to": t.to, "data": hexutil.Bytes(data)}, "latest"}, Result: &allowances[i]})
 				}
 			}
+			if r.w.cfg.Testnet.mlOnly() {
+				continue
+			}
 			data, _ := r.w.erc20ABI.Pack("balanceOf", a.address)
 			batch = append(batch, rpc.BatchElem{Method: "eth_call", Args: []interface{}{map[string]interface{}{"to": r.w.cfg.ERC20, "data": hexutil.Bytes(data)}, "latest"}, Result: &tokens[i]})
 		}
 		c, cancel := context.WithTimeout(ctx, 15*time.Second)
-		err := r.rpc.BatchCallContext(c, batch)
+		err := readStabilityBatch(c, r.rpc, batch, r.w.cfg.Testnet != nil)
 		cancel()
 		if err != nil {
 			return err
@@ -372,7 +398,7 @@ func (r *stabilityRunner) initialize(ctx context.Context) error {
 			}
 		}
 		for i, a := range all[start:end] {
-			if len(tokens[i]) != 32 {
+			if !r.w.cfg.Testnet.mlOnly() && len(tokens[i]) != 32 {
 				return fmt.Errorf("invalid ERC20 balance response")
 			}
 			if r.w.cfg.Testnet != nil {
@@ -459,7 +485,7 @@ func (r *stabilityRunner) send(ctx context.Context) error {
 			return invariant("transaction %s unresolved for 3 minutes; stopping new submissions", p.tx.Hash())
 		}
 	}
-	budget := int(r.tokens)
+	budget := int(r.tokens + 1e-9)
 	if budget < 1 {
 		return nil
 	}
@@ -697,7 +723,7 @@ func (r *stabilityRunner) collect(ctx context.Context) error {
 			r.rate = adjustStabilityTPS(r.rate, utilization, r.w.cfg.TargetUtilization, r.w.cfg.MaxTPS, backlog)
 			r.lastControl = n
 		}
-		if err = r.log.Write(map[string]interface{}{"event": "block", "block": n, "hash": h.Hash, "gasUsed": uint64(h.GasUsed), "gasLimit": uint64(h.GasLimit), "weightedWindowUtilization": utilization, "targetTPS": r.rate, "pending": len(r.pending), "counts": r.counts[:r.kindCount()], "sendErrorsOrUncertain": r.rejected}); err != nil {
+		if err = r.logSnapshot(map[string]interface{}{"event": "block", "block": n, "hash": h.Hash, "gasUsed": uint64(h.GasUsed), "gasLimit": uint64(h.GasLimit), "weightedWindowUtilization": utilization, "pending": len(r.pending), "sendErrorsOrUncertain": r.rejected}); err != nil {
 			return err
 		}
 	}
@@ -709,6 +735,9 @@ func (r *stabilityRunner) collect(ctx context.Context) error {
 func (r *stabilityRunner) acceptReceipt(p *stabilityPending, receipt *types.Receipt) error {
 	count := &r.counts[p.template.kind]
 	elapsed := time.Since(p.first).Seconds()
+	if p.template.kind != stabilityRefill && r.latencies != nil {
+		r.latencies.record(elapsed)
+	}
 	count.LatencySeconds += elapsed
 	count.MaxLatencySeconds = math.Max(count.MaxLatencySeconds, elapsed)
 	count.GasUsed += receipt.GasUsed
@@ -835,7 +864,9 @@ func (l *stabilityLog) Write(event map[string]interface{}) error {
 	if l.private && event["error"] != nil && event["error"] != "" {
 		event["error"] = "testnet operation failed"
 	}
-	event["time"] = time.Now().UTC().Format(time.RFC3339Nano)
+	if _, ok := event["time"]; !ok {
+		event["time"] = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	data, err := json.Marshal(event)
 	if err != nil {
 		return err
@@ -859,7 +890,14 @@ func (l *stabilityLog) Close() error {
 // OP receipts also charge L1 data fees. Refresh canonical balances in bounded batches instead of
 // estimating solvency from execution gas alone. At 5,000 accounts each is checked every ~50 seconds.
 func (r *stabilityRunner) refreshBalances(ctx context.Context) error {
+	tag := hexutil.EncodeUint64(r.cursor)
 	n := 100
+	if r.w.cfg.Testnet != nil {
+		// The gateway accepts latest for balances but rejects block numbers.
+		// Rotate a single bounded batch and keep the receipt cursor pinned.
+		tag = "latest"
+		n = min(testnetBatchLimit, max(1, int(math.Ceil(r.rate))))
+	}
 	if n > len(r.w.accounts) {
 		n = len(r.w.accounts)
 	}
@@ -867,9 +905,9 @@ func (r *stabilityRunner) refreshBalances(ctx context.Context) error {
 	batch := make([]rpc.BatchElem, n)
 	for i := range batch {
 		a := r.w.accounts[(r.refreshAccount+i)%len(r.w.accounts)]
-		batch[i] = rpc.BatchElem{Method: "eth_getBalance", Args: []interface{}{a.address, hexutil.EncodeUint64(r.cursor)}, Result: &balances[i]}
+		batch[i] = rpc.BatchElem{Method: "eth_getBalance", Args: []interface{}{a.address, tag}, Result: &balances[i]}
 	}
-	if err := r.rpc.BatchCallContext(ctx, batch); err != nil {
+	if err := readStabilityBatch(ctx, r.rpc, batch, r.w.cfg.Testnet != nil); err != nil {
 		return err
 	}
 	for i, b := range batch {

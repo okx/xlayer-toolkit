@@ -158,6 +158,15 @@ func loadStabilityWorkload(ctx context.Context, ec *ethclient.Client, base utils
 		if !m.Ready {
 			return nil, fmt.Errorf("run stability-init first")
 		}
+		if s.Testnet.mlOnly() {
+			if m.ML.Keys != m.Keys || m.Keys != base.PrecompileParams.Keys || !validMixedAddress(m.ML.PQAccount) {
+				return nil, fmt.Errorf("invalid ML-DSA deployment")
+			}
+			return w, w.loadScheme(ctx, ec, m.ML, SchemeMLDSA, stabilityPQ)
+		}
+		if m.MLOnly {
+			return nil, fmt.Errorf("ML-only deployment requires ml-dsa-65 as the only active weight")
+		}
 		if m.Keys != base.PrecompileParams.Keys || m.ML.Keys != m.Keys || m.SLH.Keys != m.Keys || m.ERC20 == m.Token || m.ML.PQAccount == m.SLH.PQAccount {
 			return nil, fmt.Errorf("inconsistent testnet deployment manifest")
 		}

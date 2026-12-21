@@ -32,6 +32,8 @@ type fundingBatch struct {
 	Amount    *big.Int
 }
 type mixedManifest struct {
+	MLOnly                                                bool       `json:",omitempty"`
+	SkippedDistributor                                    *mixedStep `json:",omitempty"`
 	TopUps                                                []fundingBatch
 	Chain                                                 int
 	Accounts                                              common.Hash
@@ -104,13 +106,27 @@ func (d *mixedInit) send(name string, to *common.Address, value *big.Int, data [
 	}
 	step, exists := d.m.Steps[name]
 	if !exists {
-		nonce, e := d.ec.NonceAt(d.ctx, d.owner.address, nil)
-		if e != nil {
-			return zero, e
+		// A receipt can precede the latest state on the read replica.
+		var minimum, nonce uint64
+		for _, prev := range d.m.Steps {
+			minimum = max(minimum, prev.Nonce+1)
 		}
-		pending, e := d.ec.PendingNonceAt(d.ctx, d.owner.address)
-		if e != nil || pending != nonce {
-			return zero, errors.New("deployment account has unresolved nonce")
+		for attempt := 0; ; attempt++ {
+			latest, err := d.ec.NonceAt(d.ctx, d.owner.address, nil)
+			if err != nil {
+				return zero, err
+			}
+			pending, err := d.ec.PendingNonceAt(d.ctx, d.owner.address)
+			if err != nil {
+				return zero, err
+			}
+			if latest == pending && latest >= minimum {
+				nonce = latest
+				break
+			}
+			if attempt >= 15 || stabilitySleep(d.ctx, time.Second) != nil {
+				return zero, fmt.Errorf("deployment nonce not ready: latest %d pending %d minimum %d", latest, pending, minimum)
+			}
 		}
 		gas, e := d.ec.EstimateGas(d.ctx, ethereum.CallMsg{From: d.owner.address, To: to, Value: value, Data: data, GasPrice: d.price})
 		if e != nil {
@@ -138,6 +154,7 @@ func (d *mixedInit) confirm(name string, step mixedStep, tx *types.Transaction, 
 		if d.m.Reserved.Cmp(d.limit) > 0 {
 			return zero, fmt.Errorf("initLimit exceeded before %s", name)
 		}
+		fmt.Printf("Provisioning step %s\n", name)
 		step.Hash = tx.Hash()
 		d.m.Steps[name] = step
 		if e := writeMixed(mixedPath, d.m); e != nil {
@@ -156,7 +173,16 @@ func (d *mixedInit) confirm(name string, step mixedStep, tx *types.Transaction, 
 			if to == nil {
 				expected := crypto.CreateAddress(d.owner.address, step.Nonce)
 				code, e := d.ec.CodeAt(ctx, expected, nil)
-				if e != nil || len(code) == 0 || receipt.ContractAddress != expected {
+				if receipt.ContractAddress != expected {
+					return zero, fmt.Errorf("unexpected contract address for %s", name)
+				}
+				if e != nil {
+					return zero, e
+				}
+				if len(code) == 0 && stabilitySleep(ctx, time.Second) == nil {
+					continue
+				}
+				if len(code) == 0 {
 					return zero, fmt.Errorf("invalid deployment %s", name)
 				}
 				return expected, nil
@@ -251,7 +277,7 @@ func (d *mixedInit) planFunding(accounts []common.Address, target *big.Int) erro
 		for j, a := range addresses {
 			batch[j] = rpc.BatchElem{Method: "eth_getBalance", Args: []any{a, "latest"}, Result: &amounts[j]}
 		}
-		if e := d.ec.Client().BatchCallContext(d.ctx, batch); e != nil {
+		if e := readStabilityBatch(d.ctx, d.ec.Client(), batch, true); e != nil {
 			return e
 		}
 		for j, b := range batch {
@@ -290,6 +316,9 @@ func (d *mixedInit) fund(accounts []common.Address) error {
 				return e
 			}
 		}
+	}
+	if d.m.MLOnly {
+		return nil
 	}
 	distributor, e := d.send("distributor", nil, nil, common.FromHex(BatchTransferHex))
 	if e != nil {
@@ -362,7 +391,7 @@ func StabilityInit(ctx context.Context, path string) (err error) {
 		return e
 	}
 	defer lock.Close()
-	raw, e := mixedDial(ctx, b.Rpc[0])
+	raw, e := mixedDialWithTransport(ctx, b.Rpc[0], initTransport{})
 	if e != nil {
 		return e
 	}
@@ -384,7 +413,11 @@ func StabilityInit(ctx context.Context, path string) (err error) {
 	if len(d.m.Steps) > 0 && (d.m.Funding != c.Funding || d.m.Keys != b.PrecompileParams.Keys) {
 		return errors.New("funding or PQ count differs from journal")
 	}
+	if d.m.MLOnly && !c.mlOnly() {
+		return errors.New("ML-only deployment cannot run a mixed profile")
+	}
 	if !d.m.Ready {
+		d.m.MLOnly = c.mlOnly()
 		d.owner, e = newStabilityAccount(os.Getenv("XLAYER_DEPLOYER_KEY"))
 		if e != nil {
 			return errors.New("set XLAYER_DEPLOYER_KEY")
@@ -425,7 +458,9 @@ func StabilityInit(ctx context.Context, path string) (err error) {
 			}
 			needed.Add(needed, new(big.Int).Mul(g.Amount, big.NewInt(int64(len(g.Addresses)))))
 		}
-		needed.Add(needed, uniLiquidityValue)
+		if !c.mlOnly() {
+			needed.Add(needed, uniLiquidityValue)
+		}
 		if needed.Cmp(d.limit) > 0 {
 			return errors.New("funding and liquidity exceed initLimit")
 		}
@@ -434,10 +469,13 @@ func StabilityInit(ctx context.Context, path string) (err error) {
 			return e
 		}
 		if len(d.m.Steps) == 0 && balance.Cmp(needed) < 0 {
-			return errors.New("insufficient deployer funds")
+			return fmt.Errorf("insufficient deployer funds: balance %s wei, need %s wei before fees", balance, needed)
 		}
 		vectors := map[string][]pqVector{}
 		for _, scheme := range []string{SchemeMLDSA, SchemeSLHDSA} {
+			if c.mlOnly() && scheme == SchemeSLHDSA {
+				continue
+			}
 			v, e := SignPQVectors(scheme, d.m.Keys)
 			if e != nil {
 				return e
@@ -447,20 +485,30 @@ func StabilityInit(ctx context.Context, path string) (err error) {
 			}
 			vectors[scheme] = v
 		}
-		fmt.Printf("Provisioning %d accounts and ERC20\n", len(accounts))
+		fmt.Printf("Provisioning %d accounts\n", len(accounts))
 		if e = d.fund(accounts); e != nil {
 			return e
 		}
-		fmt.Println("Provisioning AMM pool")
-		if e = d.pool(accounts); e != nil {
-			return e
+		if c.mlOnly() {
+			// An interrupted mixed init may have journaled a distributor before broadcast.
+			// Preserve its hash but never resend it in an ML-only run.
+			if e = d.skipDistributor(); e != nil {
+				return e
+			}
+		} else {
+			fmt.Println("Provisioning AMM pool")
+			if e = d.pool(accounts); e != nil {
+				return e
+			}
 		}
-		fmt.Println("Provisioning ML-DSA and SLH-DSA accounts")
+		fmt.Println("Provisioning ML-DSA account")
 		if e = d.pq(SchemeMLDSA, vectors[SchemeMLDSA], &d.m.ML); e != nil {
 			return e
 		}
-		if e = d.pq(SchemeSLHDSA, vectors[SchemeSLHDSA], &d.m.SLH); e != nil {
-			return e
+		if !c.mlOnly() {
+			if e = d.pq(SchemeSLHDSA, vectors[SchemeSLHDSA], &d.m.SLH); e != nil {
+				return e
+			}
 		}
 		d.m.Ready = true
 		if e = writeMixed(mixedPath, d.m); e != nil {
@@ -477,4 +525,35 @@ func StabilityInit(ctx context.Context, path string) (err error) {
 		fmt.Println("Verified mixed deployment:", mixedPath)
 	}
 	return e
+}
+
+func (d *mixedInit) skipDistributor() error {
+	step, ok := d.m.Steps["distributor"]
+	if !ok {
+		return nil
+	}
+	_, pending, e := d.ec.TransactionByHash(d.ctx, step.Hash)
+	if e == nil {
+		if pending {
+			return errors.New("previous distributor transaction is pending")
+		}
+		return nil
+	}
+	if !errors.Is(e, ethereum.NotFound) {
+		return e
+	}
+	latest, e := d.ec.NonceAt(d.ctx, d.owner.address, nil)
+	if e != nil {
+		return e
+	}
+	pool, e := d.ec.PendingNonceAt(d.ctx, d.owner.address)
+	if e != nil {
+		return e
+	}
+	if latest != step.Nonce || pool != latest {
+		return errors.New("cannot reconcile previous distributor nonce")
+	}
+	d.m.SkippedDistributor = &step
+	delete(d.m.Steps, "distributor")
+	return nil
 }

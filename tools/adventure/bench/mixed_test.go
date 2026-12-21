@@ -1,11 +1,14 @@
 package bench
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math/big"
 	"math/rand"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -233,5 +236,108 @@ func TestMixedJournalRoundTrip(t *testing.T) {
 	var read mixedManifest
 	if json.Unmarshal(data, &read) != nil || read.ML != m.ML || read.SLH != m.SLH || read.Steps["fund"].Price.Int64() != 42 {
 		t.Fatal("incomplete deployment journal")
+	}
+}
+
+func TestMixedReadGatewayLimit(t *testing.T) {
+	server := rpc.NewServer()
+	defer server.Stop()
+	if err := server.RegisterName("eth", &mixedStub{}); err != nil {
+		t.Fatal(err)
+	}
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		var calls []json.RawMessage
+		if err != nil || json.Unmarshal(body, &calls) != nil || len(calls) > 10 {
+			http.Error(w, "batch too large", 400)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		server.ServeHTTP(w, r)
+	}))
+	defer httpServer.Close()
+	client, err := rpc.Dial(httpServer.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	batch := make([]rpc.BatchElem, 21)
+	values := make([]hexutil.Big, len(batch))
+	for i := range batch {
+		batch[i] = rpc.BatchElem{Method: "eth_getBalance", Args: []any{common.Address{19: byte(i + 1)}, "latest"}, Result: &values[i]}
+	}
+	if err = readStabilityBatch(context.Background(), client, batch, true); err != nil {
+		t.Fatal(err)
+	}
+	for i, b := range batch {
+		if b.Error != nil || (*big.Int)(&values[i]).Int64() != int64(i+1) {
+			t.Fatal(i, b.Error)
+		}
+	}
+	if exampleMixed(t).cfg.Testnet.batch != 10 {
+		t.Fatal("send limit not applied")
+	}
+}
+
+func TestOnlyMLDSASmoke(t *testing.T) {
+	t.Setenv("XLAYER_TESTNET_RPC", "http://localhost")
+	b, s, err := readStabilityConfig("../testdata/config-ml-dsa-65.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Testnet.mlOnly() || b.AccountOffset != "0:20" || s.Testnet.MaxTx != 60 {
+		t.Fatal("bad ML smoke settings")
+	}
+	w := &stabilityWorkload{cfg: s, rng: rand.New(rand.NewSource(1))}
+	if err = w.loadFree(b); err != nil {
+		t.Fatal(err)
+	}
+	if err = checkFree(context.Background(), nil, w); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 1000; i++ {
+		if w.chooseKind() != stabilityPQ {
+			t.Fatal("unexpected non-ML transaction")
+		}
+	}
+	d := mixedInit{m: mixedManifest{MLOnly: true}}
+	if err = d.fund(nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []int{stabilityAMM, stabilityERC20, stabilitySLH, stabilityFreeTransfer, stabilityFreeApprove} {
+		s.Testnet.weights[k] = 1
+		if s.Testnet.mlOnly() {
+			t.Fatal("other workload incorrectly skipped")
+		}
+		s.Testnet.weights[k] = 0
+	}
+}
+
+type latestBalanceOnly struct{}
+
+func (latestBalanceOnly) GetBalance(a common.Address, tag string) (hexutil.Big, error) {
+	if tag != "latest" {
+		return hexutil.Big{}, errors.New("unsupported historical balance")
+	}
+	return hexutil.Big(*big.NewInt(int64(a[19]))), nil
+}
+func TestTestnetRefreshUsesLatestAndRotates(t *testing.T) {
+	srv := rpc.NewServer()
+	defer srv.Stop()
+	if err := srv.RegisterName("eth", latestBalanceOnly{}); err != nil {
+		t.Fatal(err)
+	}
+	raw := rpc.DialInProc(srv)
+	defer raw.Close()
+	w := exampleMixed(t)
+	w.accounts = []*stabilityAccount{{address: common.Address{19: 1}, balance: new(big.Int)}, {address: common.Address{19: 2}, balance: new(big.Int)}}
+	r := stabilityRunner{rpc: raw, w: w, rate: 1, cursor: 123}
+	for i := 0; i < 2; i++ {
+		if err := r.refreshBalances(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if w.accounts[i].balance.Int64() != int64(i+1) || r.refreshAccount != (i+1)%2 || r.cursor != 123 {
+			t.Fatal("incorrect balance rotation or cursor")
+		}
 	}
 }

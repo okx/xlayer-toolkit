@@ -48,6 +48,7 @@ func main() {
 	rootCmd.AddCommand(
 		stabilityInitCmd(),
 		stabilityBenchCmd(),
+		stabilitySummaryCmd(),
 		erc20InitCmd(),
 		erc20BenchCmd(),
 		uniInitCmd(),
@@ -586,6 +587,14 @@ func stabilityInitCmd() *cobra.Command {
 	_ = cmd.MarkFlagRequired("config-file")
 	return cmd
 }
+func stabilitySummaryCmd() *cobra.Command {
+	var dir string
+	cmd := &cobra.Command{Use: "stability-summary", Short: "Rebuild summary.json from the latest stability metrics session (offline)", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error { return bench.StabilitySummary(dir) }}
+	cmd.Flags().StringVar(&dir, "output", "", "Directory containing metrics-*.jsonl")
+	_ = cmd.MarkFlagRequired("output")
+	return cmd
+}
+
 func stabilityBenchCmd() *cobra.Command {
 	var check bool
 	var config, output string

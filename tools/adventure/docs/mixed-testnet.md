@@ -23,7 +23,19 @@
 
 已使用外部账户完成部署的旧配置，可显式设置 `stability.testnet.accountSource` 为 `environment`，按原顺序提供 `XLAYER_BENCH_ACCOUNTS` 和可选编号分段。此模式不会生成账户，已完成部署后执行 check 和 bench 无需 rich 账户。
 
-## 初始化和验证
+## 仅运行 ML-DSA-65
+
+使用 `testdata/config-ml-dsa-65.json`，或将 `stability.testnet.mix` 设为 `{"ml-dsa-65":1}`。只要其余权重均为零或省略，init 就只准备原生币余额、ML-DSA PQAccount 和公钥。此模式不需要 Gasless 参数、ERC-20、AMM 或 SLH-DSA，也不预留 AMM 流动性。示例选择 20 个账户，目标为每秒 1 笔，最多 60 秒或 60 笔。
+
+```sh
+./adventure stability-init -f testdata/config-ml-dsa-65.json
+./adventure stability-bench -f testdata/config-ml-dsa-65.json --check
+./adventure stability-bench -f testdata/config-ml-dsa-65.json --output testdata/artifacts/ml-metrics
+```
+
+已完成的混合部署可以直接使用相同账户范围和公钥数量执行 ML 单项测试。仅完成 ML 初始化的清单不能直接用于多业务压测。保留原目录，另选独立工作目录做完整初始化。测试网单批请求最多 10 条。
+
+## 混合模式初始化和验证
 
 先核对 testdata/config-mixed.json 的金额和费率。示例按 1 Gwei 发送普通交易，每个账户原生币目标为 0.002 ETH，1499 个空账户共需 2.998 ETH，另为建池准备 1 ETH 以及部署和分发手续费。ETH 是工具的金额单位。只在测试网窗口和预算允许时执行以下第一条命令，它会广播交易。
 
@@ -45,7 +57,24 @@
 ```
 
 - 全局固定速率取 stability.initialTPS，不能超过 maxTPS。默认 1 TPS，最多 300 秒或 300 笔。每次修改速率后独立运行，先检查上一轮结果。不要沿用独立压测的 targetTPS。每 100 毫秒最多发一批，每账户最多一笔在途，实际吞吐取决于 RPC、回执速度和账户数。
-- testnet.mix 按笔数随机抽样，普通 ERC-20 和 AMM 各占 25%，两种 Gasless 和两种 PQ 各占 12.5%。权重为零或省略可停用该项。初始化始终准备两套 PQ、ERC-20 和 AMM。仅两种 Gasless 使用零价。
+- testnet.mix 按笔数随机抽样，普通 ERC-20 和 AMM 各占 25%，两种 Gasless 和两种 PQ 各占 12.5%。权重为零或省略可停用该项。除纯 ML-DSA-65 模式外，初始化会准备两套 PQ、ERC-20 和 AMM。仅两种 Gasless 使用零价。
 - initLimit 和 runLimit 按每笔 value、gasLimit × gasPrice 和 l1ReservePerTx 预留。L1 预留是估计，无法保证实际总费用绝对不超限。先按环境校准。部署预算跨续跑保留，压测预算每次启动重置。压测期间不会自动补款。
 - Ctrl-C 停发并收集回执。错误、重组或区块长时间不推进也会停发。测试网不会自动重新广播压测交易。遇到未决哈希，检查清单同目录下的 mixed-1952.json.pending，核对回执与账户 nonce 后再恢复。
 - JSONL 的 start.kinds 对应 block 和 stop 的 counts 下标。refill 为兼容保留项。核对各类 submitted、successful、failed、gasUsed、calldataBytes、延迟总和与最大值，确认 stop.remaining 为零。submitted 包含不确定的提交，不能视为上链成功。共享网络的区块利用率仅供观察。
+
+## 实时 TPS 与离线汇总
+
+运行中约每 10 秒显示一次最近窗口内的发送 TPS、成功确认 TPS 和累计成功、失败、未决数。每个窗口按实际经过的时间计算。结束时终端打印总览，同时将 `summary.json` 原子写入本轮 `--output` 目录。建议每轮使用单独目录。
+
+- `submittedTPS` 按唯一业务交易的首次提交数除以发压时长计算，含结果不确定的提交。重试和原生币补款不计入。
+- `confirmedTPS` 按通过业务校验的成功笔数除以总时长计算，总时长包括停止发压后等待回执的时间。`targetTPS` 为最后一次记录的目标速率。
+- `successRatePercent` 的分母为成功加失败，未决单列。延迟从首次发送到程序观察到回执，包含失败回执。P95 和 P99 使用毫秒向上取整的累计直方图和最近秩算法。平均 Gas 按已收到回执的笔数计算。
+- `byKind` 保留各类累计计数。补款只在分项中列出。没有已决交易时，成功率、平均延迟和平均 Gas 为 null。
+
+SSH 中断后可在日志所在机器运行以下命令，不需要 RPC、账户或配置文件。它只读取目录内最新一次运行的 JSONL 指标并重建 summary.json，不发交易，也不查询链上回执。
+
+```sh
+./adventure stability-summary --output testdata/artifacts/ml-metrics/10tps-20261221-153351
+```
+
+没有 stop 记录时，状态为 incomplete，统计截至最后一条完整快照。completed 表示正常结束，failed 表示停止时有错误、失败或未决交易。旧日志缺少发送结束时间时，两项 TPS 都按已记录的总时长计算。旧日志不含分位数时，终端显示 N/A，JSON 对应值为 null。多次使用同一个目录时，仅汇总最新会话。

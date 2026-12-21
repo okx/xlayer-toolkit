@@ -81,7 +81,7 @@ func (c *mixedConfig) validate(b *utils.TransferConfig, raw []byte) error {
 	if total == 0 {
 		return errors.New("empty testnet mix")
 	}
-	c.batch = b.MaxBatchSize
+	c.batch = min(b.MaxBatchSize, testnetBatchLimit)
 	b.Rpc = []string{os.Getenv("XLAYER_TESTNET_RPC")}
 	u, e := url.Parse(b.Rpc[0])
 	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" {
@@ -106,7 +106,45 @@ func mixedLock() (*os.File, error) {
 }
 
 func mixedDial(ctx context.Context, endpoint string) (*rpc.Client, error) {
-	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return mixedDialWithTransport(ctx, endpoint, nil)
+}
+
+type initTransport struct{}
+
+func (initTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Init sends only reads and journaled, byte-identical signed transactions.
+	for attempt := 0; ; attempt++ {
+		delay := 250 * time.Millisecond
+		if attempt > 0 {
+			delay = time.Second << uint(attempt-1)
+		}
+		if err := stabilitySleep(req.Context(), delay); err != nil {
+			req.Body.Close()
+			return nil, err
+		}
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if attempt >= 4 || req.GetBody == nil || req.Context().Err() != nil {
+			return resp, err
+		}
+		if err == nil {
+			switch resp.StatusCode {
+			case 429, 502, 503, 504:
+			default:
+				return resp, nil
+			}
+			resp.Body.Close()
+		}
+		retry := req.Clone(req.Context())
+		retry.Body, err = req.GetBody()
+		if err != nil {
+			return nil, err
+		}
+		req = retry
+	}
+}
+
+func mixedDialWithTransport(ctx context.Context, endpoint string, transport http.RoundTripper) (*rpc.Client, error) {
+	client := &http.Client{Transport: transport, Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	raw, e := rpc.DialOptions(ctx, endpoint, rpc.WithHTTPClient(client))
 	if e != nil {
 		return nil, errors.New("testnet connection failed")
@@ -127,7 +165,13 @@ func mixedError(err error) error {
 	var ue *url.Error
 	var re rpc.Error
 	var he rpc.HTTPError
-	if errors.As(err, &ue) || errors.As(err, &re) || errors.As(err, &he) {
+	if errors.As(err, &re) {
+		return fmt.Errorf("testnet RPC error code %d", re.ErrorCode())
+	}
+	if errors.As(err, &he) {
+		return fmt.Errorf("testnet HTTP status %d", he.StatusCode)
+	}
+	if errors.As(err, &ue) {
 		return errors.New("testnet RPC request failed")
 	}
 	return err
@@ -263,4 +307,34 @@ func (r *stabilityRunner) checkMixedPending(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// The testnet gateway rejects oversized JSON-RPC arrays before dispatch.
+// Split only reads here. The sender caps fresh batches before journaling.
+const testnetBatchLimit = 10
+
+func readStabilityBatch(ctx context.Context, client *rpc.Client, batch []rpc.BatchElem, testnet bool) error {
+	if !testnet {
+		return client.BatchCallContext(ctx, batch)
+	}
+	for len(batch) > 0 {
+		n := min(len(batch), testnetBatchLimit)
+		if err := client.BatchCallContext(ctx, batch[:n]); err != nil {
+			return err
+		}
+		batch = batch[n:]
+	}
+	return nil
+}
+
+func (c *mixedConfig) mlOnly() bool {
+	if c == nil || c.weights[stabilityPQ] == 0 {
+		return false
+	}
+	for k, n := range c.weights {
+		if k != stabilityPQ && n != 0 {
+			return false
+		}
+	}
+	return true
 }
