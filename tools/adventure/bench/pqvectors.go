@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"os"
 
-	"gitlab.okg.com/github/xlayer-sdk/pqc/go/mldsa"
-	"gitlab.okg.com/github/xlayer-sdk/pqc/go/slhdsa"
+	"github.com/okx/xlayer-sdk/pqc/go/mldsa"
+	"github.com/okx/xlayer-sdk/pqc/go/slhdsa"
 )
 
 // Signed test vectors for the precompile bench, produced with the xlayer-sdk Go PQC SDK (vendored as
-// the third_party/xlayer-sdk submodule, module gitlab.okg.com/github/xlayer-sdk/pqc/go). Keys are derived from the vector index, so the output is
+// the third_party/xlayer-sdk submodule, module github.com/okx/xlayer-sdk/pqc/go). Keys are derived from the vector index, so the output is
 // reproducible. The vectors hold only public data: public key, digest and signature.
 
 // maxSLHDSAVectors is the number of distinct keys: they are derived from one seed byte, the same

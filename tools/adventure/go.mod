@@ -5,7 +5,7 @@ go 1.22.0
 require (
 	github.com/ethereum/go-ethereum v1.13.8
 	github.com/spf13/cobra v1.5.0
-	gitlab.okg.com/github/xlayer-sdk/pqc/go v0.0.0
+	github.com/okx/xlayer-sdk/pqc/go v0.0.0
 	golang.org/x/crypto v0.30.0
 	golang.org/x/time v0.3.0
 )
@@ -42,4 +42,4 @@ require (
 )
 
 // The xlayer-sdk Go PQC SDK is vendored as a git submodule pinned to a commit (see .gitmodules).
-replace gitlab.okg.com/github/xlayer-sdk/pqc/go => ./third_party/xlayer-sdk/pqc/go
+replace github.com/okx/xlayer-sdk/pqc/go => ./third_party/xlayer-sdk/pqc/go

@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"gitlab.okg.com/github/xlayer-sdk/pqc/go/mldsa"
-	"gitlab.okg.com/github/xlayer-sdk/pqc/go/slhdsa"
+	"github.com/okx/xlayer-sdk/pqc/go/mldsa"
+	"github.com/okx/xlayer-sdk/pqc/go/slhdsa"
 )
 
 func generate(t *testing.T, scheme string, count int) (string, pqVectorFile) {
