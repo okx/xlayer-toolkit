@@ -73,7 +73,7 @@ def main():
                 stop_reason = row["guard"]
                 stop()
             try:
-                running = subprocess.check_output(["docker", "inspect", "--format", "{{.State.Running}}", "op-batcher"], text=True).strip()
+                running = subprocess.check_output(["docker", "inspect", "--format", "{{.State.Running}}", "op-batcher"], universal_newlines=True).strip()
                 if running != "true":
                     raise RuntimeError("op-batcher is not running")
                 raw = request("http://127.0.0.1:17300/metrics")
@@ -117,7 +117,7 @@ def main():
                 process.kill()
             if process.poll() is not None:
                 if recovery_until is None:
-                    recovery_until = now + (600 if process.returncode == 0 else 0)
+                    recovery_until = now + (600 if process.returncode == 0 and stop_reason is None else 0)
                     print(f"Load exit {process.returncode}; recovery observation follows", flush=True)
                 if now >= recovery_until:
                     break
