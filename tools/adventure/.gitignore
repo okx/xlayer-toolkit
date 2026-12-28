@@ -1,2 +1,4 @@
 testdata/artifacts
 testdata/pq-vectors-*.json
+
+/smartwallet-bench

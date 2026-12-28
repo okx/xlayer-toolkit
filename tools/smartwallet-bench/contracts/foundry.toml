@@ -1,0 +1,18 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+solc_version = "0.8.29"
+evm_version = "prague"
+optimizer = true
+optimizer_runs = 100
+via_ir = true
+remappings = [
+  "wallet/=lib/okx-smart-wallet/src/",
+  "forge-std/=lib/okx-smart-wallet/lib/forge-std/src/",
+  "@openzeppelin/contracts/=lib/okx-smart-wallet/lib/openzeppelin-contracts/contracts/",
+  "solady/=lib/okx-smart-wallet/lib/solady/src/",
+  "account-abstraction/=lib/okx-smart-wallet/lib/account-abstraction/contracts/",
+  "FreshCryptoLib/=lib/okx-smart-wallet/lib/webauthn-sol/lib/FreshCryptoLib/solidity/src/",
+  "webauthn-sol/=lib/okx-smart-wallet/lib/webauthn-sol/src/",
+]

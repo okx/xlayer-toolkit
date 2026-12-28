@@ -2,3 +2,6 @@
 	path = tools/adventure/third_party/xlayer-sdk
 	url = https://github.com/okx/xlayer-sdk.git
 	branch = xl/dev-pq
+[submodule "tools/smartwallet-bench/contracts/lib/okx-smart-wallet"]
+	path = tools/smartwallet-bench/contracts/lib/okx-smart-wallet
+	url = https://github.com/okxlabs/okx-smart-wallet-evm.git

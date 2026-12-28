@@ -1,0 +1,4 @@
+*.test
+results/
+local/
+__pycache__/
